@@ -80,10 +80,13 @@ Source: "{#ExtractFilePath(Node)}LICENSE"; DestDir: "{app}"; DestName: "node-LIC
 #endif
 Source: "{#Root}helper.js"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Root}links.js"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Root}update.js"; DestDir: "{app}"; Flags: ignoreversion
 Source: "host.cmd"; DestDir: "{app}"; Flags: ignoreversion
 Source: "com.wisp.browser.json"; DestDir: "{app}"; DestName: "{#Host}.json"; Flags: ignoreversion
 Source: "look\wisp.ico"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Root}extension\*"; DestDir: "{app}\extension"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Root}extension\*"; Excludes: "\manifest.json"; DestDir: "{app}\extension"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Номер версии появляется на диске последним: по нему расширение узнаёт, что установка закончена.
+Source: "{#Root}extension\manifest.json"; DestDir: "{app}\extension"; DestName: "manifest.new"; Flags: ignoreversion
 
 [Registry]
 Root: HKCU; Subkey: "Software\Google\Chrome\NativeMessagingHosts\{#Host}"; ValueType: string; ValueData: "{app}\{#Host}.json"
@@ -91,6 +94,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Edge\NativeMessagingHosts\{#Host}"; Valu
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\data"
+Type: filesandordirs; Name: "{app}\update"
+Type: files; Name: "{app}\extension\manifest.json"
 Type: files; Name: "{app}\hwid.txt"
 
 [Code]
@@ -205,8 +210,10 @@ end;
 
 procedure CurStepChanged(Step: TSetupStep);
 begin
-  if Step = ssPostInstall then
-    Broken := not (Starts('bin\xray.exe', 'version') and Starts('node.exe', '--version'));
+  if Step <> ssPostInstall then Exit;
+  Broken := not (Starts('bin\xray.exe', 'version') and Starts('node.exe', '--version'));
+  DeleteFile(ExpandConstant('{app}\extension\manifest.json'));
+  RenameFile(ExpandConstant('{app}\extension\manifest.new'), ExpandConstant('{app}\extension\manifest.json'));
 end;
 
 function GetCustomSetupExitCode: Integer;

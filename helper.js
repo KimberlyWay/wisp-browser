@@ -13,7 +13,7 @@ const fromLinks = require('./links');
 const DIR = __dirname;
 const DATA = path.join(DIR, 'data');
 const XRAY = path.join(DIR, 'bin', 'xray.exe');
-const VERSION = '0.4.5';
+const VERSION = '0.5.0';
 const PING_URL = 'http://www.gstatic.com/generate_204';
 const PING_LIMIT = 8000;   // сколько ждём ответа от сервера
 const PING_RETRY = 700;    // через сколько пробуем ещё одним соединением
@@ -611,6 +611,16 @@ async function report() {
   };
 }
 
+// ---------- обновление ----------
+
+const update = require('./update')(DIR, dial);
+const latest = () => update.latest(core?.port);
+const getUpdate = ({ version }) => update.get(version, core?.port, (percent) => send({ event: 'update', percent }));
+const install = ({ version }) => {
+  note('ставлю версию ' + version);
+  return update.install(version);
+};
+
 // ---------- связь с Chrome: 4 байта длины + JSON ----------
 
 function send(message) {
@@ -620,7 +630,7 @@ function send(message) {
   process.stdout.write(Buffer.concat([head, body]));
 }
 
-const commands = { load, forget, connect, stop, ping, pingStop, stats, whoami, report };
+const commands = { load, forget, connect, stop, ping, pingStop, stats, whoami, report, latest, getUpdate, install };
 
 let input = Buffer.alloc(0);
 process.stdin.on('data', (chunk) => {

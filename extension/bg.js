@@ -3,6 +3,7 @@ const HOST = 'com.wisp.browser';
 const MINUTE = 60000;
 const HOUR = 60 * MINUTE;
 const PING_FRESH = 5 * MINUTE; // при открытии не мерим заново, если мерили только что
+const VERSION = chrome.runtime.getManifest().version;
 
 // Настройки: сначала выбор человека, потом то, что прислал провайдер, потом эти значения.
 const DEFAULTS = {
@@ -12,6 +13,7 @@ const DEFAULTS = {
   sort: 'without',        // without | ping | alphabet
   update: 'auto',         // auto | часы | 0 — вручную
   autoStart: true,
+  selfUpdate: true,       // новые версии ставить самому, когда VPN выключен
   guard: false,           // VPN оборвался — не пускать сайты напрямую
   notify: true,
   decor: true,
@@ -32,15 +34,18 @@ const state = {
   loading: {},       // { подписка: true }
   settings: { ...DEFAULTS },
   missing: false,    // помощник не установлен
+  update: null,      // { version, step: undefined | load | install | error, percent, error }
 };
 let chosen = {};     // что человек выбрал сам
 let on = false;      // должен ли VPN работать
 let pinged = {};     // когда мерили
 let socks = 0;       // порт включённого сервера
+let checked = 0;     // когда спрашивали GitHub о новой версии
 
 const tell = () => chrome.runtime.sendMessage({ event: 'state', state }).catch(() => {});
 const save = () => chrome.storage.local.set({
   version: 4, subs: state.subs, selected: state.selected, pings: state.pings, chosen, pinged, on,
+  checked, latest: state.update?.version || '',
 });
 const findSub = (id) => state.subs.find((s) => s.id === id);
 const same = (a, b) => !!a && !!b && a.sub === b.sub && a.name === b.name;
@@ -64,6 +69,10 @@ function helper() {
       state.pending[m.sub] = state.pending[m.sub]?.filter((n) => n !== m.name);
       return tell();
     }
+    if (m.event === 'update') {
+      if (state.update?.step === 'load') state.update.percent = m.percent;
+      return tell();
+    }
     if (m.event === 'dropped') return void restore();
     const w = waiting.get(m.id);
     if (!w) return;
@@ -79,7 +88,7 @@ function helper() {
     }
     waiting.clear();
     tell();
-    if (state.connected) setTimeout(restore, 1000);
+    if (state.connected && state.update?.step !== 'install') setTimeout(restore, 1000);
   });
   return port;
 }
@@ -469,6 +478,63 @@ function pingStop(id) {
   if (running === id) call('pingStop').catch(() => {});
 }
 
+// ---------- новые версии ----------
+
+function newer(a, b) {
+  const [x, y] = [a, b].map((v) => v.split('.').map(Number));
+  const i = x.findIndex((n, k) => n !== y[k]);
+  return i >= 0 && x[i] > y[i];
+}
+
+const busy = () => ['load', 'install'].includes(state.update?.step);
+
+async function look(pause) {
+  if (busy() || Date.now() - checked < pause) return;
+  const { version } = await call('latest');
+  checked = Date.now();
+  state.update = newer(version, VERSION) ? { version } : null;
+  await save();
+  tell();
+}
+
+// Установщик меняет manifest.json последним: новая версия на диске значит, что всё готово.
+const onDisk = () => fetch('/manifest.json').then((r) => r.json()).then((m) => m.version).catch(() => VERSION);
+
+async function upgrade(byHand) {
+  if (!state.update || busy()) return;
+  const { version } = state.update;
+  const step = (name, more) => { state.update = { version, step: name, ...more }; tell(); };
+  try {
+    step('load', { percent: 0 });
+    await call('getUpdate', { version });
+    step('install');
+    await chrome.storage.local.set({ upgraded: { on, byHand } });
+    let problem = null;
+    // Помощника могут остановить на середине, это не ошибка.
+    call('install', { version }).catch((e) => { if (port) problem = e; });
+    for (let i = 0; i < 120 && !problem; i++) {
+      if (await onDisk() !== VERSION) return chrome.runtime.reload();
+      await chrome.runtime.getPlatformInfo(); // не даёт браузеру усыпить этот файл
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    throw problem || new Error('Установщик не закончил за две минуты');
+  } catch (e) {
+    await chrome.storage.local.remove('upgraded');
+    step('error', { error: e.message });
+    if (on && !port) restore();
+    throw e;
+  }
+}
+
+// Само ставится, только если этим никому не помешать: VPN выключен, окошко закрыто.
+async function selfUpdate() {
+  if (await onDisk() !== VERSION) return on || busy() ? undefined : chrome.runtime.reload(); // обновил соседний браузер
+  await look(6 * HOUR).catch(() => {});
+  if (!state.update || state.update.step || !state.settings.selfUpdate || on || state.connecting) return;
+  if ((await chrome.runtime.getContexts({ contextTypes: ['POPUP'] })).length) return;
+  await upgrade(false).catch(() => {});
+}
+
 // ---------- команды из окошка ----------
 
 const SITE = /^(?=.{1,253}$)([a-z0-9_]([a-z0-9_-]*[a-z0-9])?\.)+[a-z0-9][a-z0-9-]*$/;
@@ -485,6 +551,7 @@ const actions = {
       } else measure();
     }
     if (state.connected) lookup();
+    look(HOUR).catch(() => {});
   },
   add: ({ url }) => add(url),
   refresh: ({ sub }) => refresh(sub),
@@ -548,11 +615,12 @@ const actions = {
     if (state.connected || state.blocked) await takeProxy();
   },
   stats: () => call('stats'),
+  look: () => look(0),
+  upgrade: () => upgrade(true),
   async report() {
     const { text } = await call('report');
-    const { version } = chrome.runtime.getManifest();
     return [
-      `WISP VPN ${version}, ${navigator.userAgent.match(/(Edg|Chrome)\/[\d.]+/g)?.pop() || ''}`,
+      `WISP VPN ${VERSION}, ${navigator.userAgent.match(/(Edg|Chrome)\/[\d.]+/g)?.pop() || ''}`,
       `Состояние: ${state.blocked ? 'интернет закрыт' : state.connected ? 'подключено' : 'отключено'}, пинг ${state.settings.pingType}`,
       ...state.subs.map((s) => `Подписка: серверов ${s.servers.length}, обновлена ${new Date(s.updated).toLocaleString('ru-RU')}${s.error ? ', ошибка: ' + s.error : ''}`),
       text,
@@ -601,6 +669,8 @@ async function init() {
     state.pings = saved.pings || {};
     pinged = saved.pinged || {};
     chosen = saved.chosen || {};
+    checked = saved.checked || 0;
+    if (saved.latest && newer(saved.latest, VERSION)) state.update = { version: saved.latest };
     if (saved.settings) { // версия 0.3: переносим только то, что человек менял
       const old = saved.settings;
       if (old.sortByPing) chosen.sort = 'ping';
@@ -615,13 +685,19 @@ async function init() {
   }
   settle();
   await save();
+  await chrome.storage.local.remove('upgraded');
+  if (saved.upgraded?.byHand) notify('updated', 'WISP VPN обновлён', 'Теперь у вас версия ' + VERSION + '.');
 
   chrome.alarms.create('tick', { periodInMinutes: 5 });
   paint().catch(() => {});
 
   // alive нет — значит, браузер только что открыли, и решают настройки.
-  if (saved.on && state.selected && (alive || state.settings.autoStart)) {
+  if (saved.on && state.selected && (alive || saved.upgraded?.on || state.settings.autoStart)) {
     on = true;
+    if (state.settings.guard) { // пока подключаемся, мимо VPN ничего не выпускаем
+      socks = 9;
+      await takeProxy().catch(() => {});
+    }
     restore();
   } else if (saved.on) {
     disconnect();
@@ -647,6 +723,7 @@ const ready = init();
 chrome.alarms.onAlarm.addListener(async () => {
   await ready;
   for (const sub of state.subs) if (isDue(sub)) await refresh(sub.id).catch(() => {});
+  await selfUpdate();
 });
 chrome.runtime.onStartup.addListener(() => {}); // будит этот файл при запуске браузера
 chrome.runtime.onInstalled.addListener(() => {});

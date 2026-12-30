@@ -99,10 +99,16 @@ main, section { position: relative; z-index: 1; flex: 1; min-height: 0; }
 #live i { font-style: normal; }
 #live svg { width: 11px; height: 11px; stroke-width: 3; color: var(--lilac); }
 
-#missing {
+#missing, #update {
   position: relative; z-index: 2; flex: none; display: flex; align-items: center; gap: 10px; margin: 30px 12px 0; padding: 10px 12px;
   border-radius: 14px; background: #2a1430; border: 1px solid rgba(251, 113, 133, .55); font-size: 12px;
 }
+#update {
+  min-height: 50px; border-color: rgba(var(--purple), .6);
+  background: linear-gradient(to right, rgba(var(--purple), .38) var(--done, 0%), transparent var(--done, 0%)), #1d1433;
+}
+#missing p, #update p { flex: 1; }
+#missing:not([hidden]) + #update { margin-top: 8px; }
 
 /* подписки и серверы */
 #list, #settings {

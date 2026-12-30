@@ -519,6 +519,17 @@ function buildSettings() {
     },
   }), 'div');
 
+  const version = row('Версия ' + chrome.runtime.getManifest().version, '', el('button', {
+    className: 'pill', type: 'button', textContent: 'Проверить',
+    onclick: async () => {
+      const res = await ask('look');
+      if (res?.error) return;
+      if (state.update) go('home');
+      else toast('Это последняя версия', true);
+    },
+  }), 'div');
+  controls.push(() => setText(version.caption, state.update ? `Уже есть ${state.update.version}` : 'Обновления приходят с GitHub'));
+
   $('settings').append(
     el('h2', { textContent: 'Подписки' }), subs,
     el('h2', { textContent: 'Напрямую' }), sitesCard(),
@@ -540,9 +551,31 @@ function buildSettings() {
     el('div', { className: 'card rows' },
       toggleRow('autoStart', 'Включать вместе с браузером', 'Если VPN был включён перед закрытием'),
       toggleRow('decor', 'Новогоднее оформление', 'Снег и гирлянда'),
-      hotkey, report),
-    el('div', { className: 'foot' }, link('https://cabinet.mywisp.uk', 'Личный кабинет'), support,
-      el('span', { textContent: 'версия ' + chrome.runtime.getManifest().version })));
+      toggleRow('selfUpdate', 'Обновлять WISP VPN само', 'Новые версии ставятся, пока VPN выключен'),
+      hotkey, report, version),
+    el('div', { className: 'foot' }, link('https://cabinet.mywisp.uk', 'Личный кабинет'), support));
+}
+
+// ---------- новая версия ----------
+
+function renderUpdate() {
+  const { update } = state;
+  $('update').hidden = !update || view !== 'home';
+  if (!update) return;
+  const { version, step, percent, error } = update;
+  const text = {
+    load: `Скачиваю версию ${version}: ${percent}%`,
+    install: 'Устанавливаю. Окошко закроется само.',
+    error: error + '.',
+  }[step] || `Вышла версия ${version}.`;
+  setText($('update').querySelector('b'), text);
+  const page = $('update').querySelector('a');
+  page.hidden = step === 'load' || step === 'install';
+  page.href = `https://github.com/KimberlyWay/wisp-browser/releases/tag/v${version}`;
+  setText(page, step === 'error' ? 'Скачать вручную' : 'Что нового');
+  $('upgrade').hidden = page.hidden;
+  setText($('upgrade'), step === 'error' ? 'Ещё раз' : 'Обновить');
+  $('update').style.setProperty('--done', step === 'load' ? percent + '%' : step === 'install' ? '100%' : '0%');
 }
 
 // ---------- переходы ----------
@@ -565,6 +598,7 @@ function render() {
   setText($('add-title'), empty ? 'Быстрый VPN.\nПрямо в браузере.' : 'Новая\nподписка');
   document.body.classList.toggle('plain', !state.settings.decor);
   decor(state.settings.decor);
+  renderUpdate();
   if (view === 'home') renderHome();
   if (view === 'settings') {
     if (!controls.length) buildSettings();
@@ -577,6 +611,7 @@ $('gear').onclick = () => go('settings');
 $('plus').onclick = () => go('add');
 $('back').onclick = () => go('home');
 $('recheck').onclick = () => ask('recheck');
+$('upgrade').onclick = () => chrome.runtime.sendMessage({ cmd: 'upgrade' }).catch(() => {}); // ход и ошибка видны в самой полоске
 $('paste').onclick = async () => {
   const text = await navigator.clipboard.readText().catch(() => '');
   if (!text.trim()) return toast('В буфере обмена пусто');
