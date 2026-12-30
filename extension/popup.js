@@ -372,22 +372,42 @@ $('sheet').onkeydown = (e) => {
 // ---------- главный экран ----------
 
 const groups = new Map();
-let scrolled = false;
-const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// Длинное имя сервера чуть уменьшаем, чтобы флаг не уезжал на вторую строку.
+function setHeading(text) {
+  const node = $('where');
+  if (node.textContent === text) return;
+  node.textContent = text;
+  node.style.whiteSpace = 'nowrap';
+  for (const size of [28, 26, 24, 22, 20]) {
+    node.style.fontSize = size + 'px';
+    if (node.scrollWidth <= node.clientWidth) return;
+  }
+  node.style.whiteSpace = '';
+}
 
 function renderHome() {
   const { connected, connecting, blocked, ip } = state;
   const lost = !connecting && blocked;
-  document.body.classList.toggle('on', !!connected);
-  document.body.classList.toggle('busy', !!connecting);
-  document.body.classList.toggle('lost', lost);
-  setText($('status'), connecting ? 'Подключаюсь…' : lost ? 'Нет связи' : connected ? 'Подключено' : 'Отключено');
-  $('power').title = connected || connecting || lost ? 'Отключить' : 'Подключить';
+  const { classList } = document.body;
+  if (connected && classList.contains('busy')) classList.add('fresh'); // вспышка, только когда подключились при открытом окошке
+  classList.toggle('on', !!connected);
+  classList.toggle('busy', !!connecting);
+  classList.toggle('lost', lost);
+  if (!connected) classList.remove('fresh');
+  setText($('status').lastChild, connecting ? 'Подключаюсь' : lost ? 'Нет связи' : connected ? 'Подключено' : 'Отключено');
+  const act = connecting ? 'Отменить' : connected || lost ? 'Отключить' : 'Подключить';
+  setText($('act'), act);
+  $('power').title = act;
+  $('power').setAttribute('aria-label', act);
+  if (connected) tick();
+  else setText($('now'), connecting ? 'Секунду…' : lost ? 'Нет связи' : act);
 
   const current = connecting || connected || state.selected;
   const twins = state.subs.filter((s) => s.servers.includes(current?.name)).length > 1;
   const owner = twins ? ` · ${state.subs.find((s) => s.id === current.sub)?.name}` : '';
-  setText($('where'), lost ? 'Интернет в браузере закрыт, пробую снова' : ip?.lost ? 'Сервер не отвечает, выберите другой' : current ? current.name + owner : '');
+  setHeading(current ? current.name : 'Выберите сервер');
+  setText($('hint'), lost ? 'Интернет в браузере закрыт, пробую снова' : ip?.lost ? 'Сервер не отвечает, выберите другой' : connected || connecting ? 'VPN работает только в браузере' + owner : 'Нажмите на снимок, чтобы включить VPN' + owner);
   $('live').hidden = !connected;
 
   const subs = [...state.subs].sort((a, b) => isPinned(b) - isPinned(a));
@@ -398,9 +418,9 @@ function renderHome() {
     group.update(sub);
     if ($('list').children[i] !== group.node) $('list').insertBefore(group.node, $('list').children[i] || null);
   });
-  if (!scrolled && current) {
-    scrolled = true;
-    groups.get(current.sub)?.rows.get(current.name)?.node.scrollIntoView({ block: 'nearest' });
+  if (state.settings.decor) {
+    Scene.cap($('power'), { seed: 71, t: 11, drip: 8, rad: 3, in0: 0.5, edge: 16, y: 2, sh: 0.3, hi: [253, 251, 255], lo: [176, 160, 214] });
+    document.querySelectorAll('.card.sub').forEach((card, i) => Scene.cap(card, { seed: 131 + i * 37, t: 12, drip: 5, rad: 18, in0: 5, edge: 30, y: 1, sh: 0.5, hi: [240, 234, 252], lo: [128, 112, 170] }));
   }
 }
 
@@ -408,11 +428,15 @@ function renderHome() {
 // ---------- скорость и время ----------
 
 let before = null;
-async function pulse() {
-  if (!state?.connected || view !== 'home') { before = null; return; }
+function tick() {
   const sec = Math.max(0, Math.floor((Date.now() - state.since) / 1000));
   const two = (n) => String(n).padStart(2, '0');
-  setText($('time'), `${two(Math.floor(sec / 3600))}:${two(Math.floor(sec / 60) % 60)}:${two(sec % 60)}`);
+  setText($('now'), `${two(Math.floor(sec / 3600))}:${two(Math.floor(sec / 60) % 60)}:${two(sec % 60)}`);
+}
+
+async function pulse() {
+  if (!state?.connected || view !== 'home') { before = null; return; }
+  tick();
   const res = await chrome.runtime.sendMessage({ cmd: 'stats' }).catch(() => null);
   if (!res?.data) return;
   const now = { ...res.data, at: performance.now() };
@@ -595,15 +619,16 @@ function render() {
   $('plus').hidden = $('gear').hidden = view !== 'home';
   $('missing').hidden = !state.missing;
   setText($('title'), view === 'settings' ? 'Настройки' : 'WISP VPN');
-  setText($('add-title'), empty ? 'Вставьте\nконфигурацию' : 'Новая\nподписка');
+  setText($('add-title'), empty ? 'Вставьте' : 'Новая');
+  setText($('add-word'), empty ? 'конфигурацию' : 'подписка');
   document.body.classList.toggle('plain', !state.settings.decor);
-  decor(state.settings.decor);
   renderUpdate();
   if (view === 'home') renderHome();
   if (view === 'settings') {
     if (!controls.length) buildSettings();
     for (const sync of controls) sync();
   }
+  decor(state.settings.decor);
 }
 
 $('power').onclick = () => ask('toggle').then(pulse);
@@ -636,55 +661,15 @@ chrome.runtime.onMessage.addListener((m) => {
   if (m.event === 'state') { state = m.state; render(); }
 });
 
-// ---------- лес, гирлянда и снег, как на сайте ----------
+// ---------- украшения ----------
 
-(function forest() {
-  const tree = (x, h, fill) => {
-    const w = h * 0.5, y = 46;
-    draw($('forest'), 'path', { d: `M${x} ${y - h}l${w * .3} ${h * .3}h-${w * .14}l${w * .32} ${h * .32}h-${w * .16}l${w * .36} ${h * .38}h-${w * 1.36}l${w * .36}-${h * .38}h-${w * .16}l${w * .32}-${h * .32}h-${w * .14}z`, fill });
-  };
-  for (let i = 0; i < 30; i++) tree(i * 13 + (i % 3) * 3, 16 + ((i * 7) % 11), '#231a42');
-  for (let i = 0; i < 16; i++) tree(i * 24 + 7, 20 + ((i * 11) % 17), '#2f2358');
-  draw($('forest'), 'path', { d: 'M0 39Q90 33 180 39T360 38V46H0Z', fill: '#3a2c66' });
-})();
-
-let frame = 0;
+let decorated = null;
 function decor(on) {
-  $('garland').style.display = on ? '' : 'none';
-  $('snow').hidden = !on;
-  if (!on) { cancelAnimationFrame(frame); frame = 0; return; }
-  if (frame) return;
-  if (!$('garland').childNodes.length) {
-    const colors = ['#c083f9', '#faf5ff', '#fbbf6a', '#f472b6', '#a855f7'];
-    for (let s = 0; s < 3; s++) {
-      const x = 18 + s * 108;
-      draw($('garland'), 'path', { d: `M${x} 0 Q${x + 54} 22 ${x + 108} 0`, stroke: 'rgba(192,131,249,.55)', 'stroke-width': 1 });
-      for (let i = 1; i < 6; i++) {
-        const t = i / 6;
-        const bulb = draw($('garland'), 'ellipse', { cx: x + 108 * t, cy: 44 * t * (1 - t) + 4, rx: 2.6, ry: 3.8, fill: colors[(s * 5 + i) % 5], class: 'bulb' });
-        bulb.style.animationDelay = ((s * 5 + i) % 7) * -0.45 + 's';
-      }
-    }
-  }
-  const canvas = $('snow'), ctx = canvas.getContext('2d');
-  const scale = devicePixelRatio || 1;
-  canvas.width = 360 * scale; canvas.height = 600 * scale;
-  ctx.scale(scale, scale);
-  ctx.fillStyle = 'rgba(233,226,255,.55)';
-  const flakes = Array.from({ length: 46 }, () => ({ x: Math.random() * 360, y: Math.random() * 600, r: Math.random() * 1.5 + .4, v: Math.random() * 20 + 9 }));
-  let last = performance.now();
-  const step = (now) => {
-    const dt = Math.min(0.1, (now - last) / 1000); // скорость снега не зависит от частоты экрана
-    last = now;
-    ctx.clearRect(0, 0, 360, 600);
-    for (const f of flakes) {
-      f.y = (f.y + f.v * dt) % 600;
-      f.x = (f.x + Math.sin(f.y / 40) * 9 * dt + 360) % 360;
-      ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, 7); ctx.fill();
-    }
-    frame = calm ? 1 : requestAnimationFrame(step);
-  };
-  step(last);
+  if (decorated === on) return;
+  if (decorated === null) Scene.forest($('forest'));
+  decorated = on;
+  if (on && !$('garland').childNodes.length) Scene.garland($('garland'));
+  Scene.snow($('snow'), on);
 }
 
 (async () => {
