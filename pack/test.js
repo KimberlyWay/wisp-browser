@@ -53,8 +53,16 @@ async function browse(file, work) {
   const page = async (url, code) => {
     const { targetId } = await cdp('Target.createTarget', { url });
     const { sessionId } = await cdp('Target.attachToTarget', { targetId, flatten: true });
-    await sleep(1500);
-    const { result, exceptionDetails } = await cdp('Runtime.evaluate', { expression: `(async () => { ${code} })()`, awaitPromise: true, returnByValue: true }, sessionId);
+    const evaluate = (expression) => cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId);
+    // Ждём саму страницу, а не время: Edge ещё и переходит с chrome:// на edge://.
+    const ready = url.startsWith('chrome://') ? '!!chrome.developerPrivate?.updateProfileConfiguration' : "location.href !== 'about:blank' && document.readyState === 'complete'";
+    for (let i = 0; i < 60; i++) {
+      const answer = await evaluate(ready).catch(() => null);
+      if (answer?.result.value === true) break;
+      await sleep(250);
+    }
+    await sleep(1000);
+    const { result, exceptionDetails } = await evaluate(`(async () => { ${code} })()`);
     await cdp('Target.closeTarget', { targetId }).catch(() => {});
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || 'ошибка на странице');
     return result.value;
