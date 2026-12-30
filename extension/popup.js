@@ -560,7 +560,7 @@ function buildSettings() {
 
 function renderUpdate() {
   const { update } = state;
-  $('update').hidden = !update || view !== 'home';
+  $('update').hidden = !update || view === 'settings' || (view === 'add' && state.subs.length > 0);
   if (!update) return;
   const { version, step, percent, error } = update;
   const text = {
@@ -583,7 +583,7 @@ function renderUpdate() {
 function go(next) {
   view = next;
   render();
-  if (view === 'add') { $('url').value = ''; $('url').focus(); }
+  if (view === 'add') { $('url').value = ''; saveText(); $('url').focus(); }
 }
 
 function render() {
@@ -595,7 +595,7 @@ function render() {
   $('plus').hidden = $('gear').hidden = view !== 'home';
   $('missing').hidden = !state.missing;
   setText($('title'), view === 'settings' ? 'Настройки' : 'WISP VPN');
-  setText($('add-title'), empty ? 'Быстрый VPN.\nПрямо в браузере.' : 'Новая\nподписка');
+  setText($('add-title'), empty ? 'Вставьте\nконфигурацию' : 'Новая\nподписка');
   document.body.classList.toggle('plain', !state.settings.decor);
   decor(state.settings.decor);
   renderUpdate();
@@ -612,21 +612,25 @@ $('plus').onclick = () => go('add');
 $('back').onclick = () => go('home');
 $('recheck').onclick = () => ask('recheck');
 $('upgrade').onclick = () => chrome.runtime.sendMessage({ cmd: 'upgrade' }).catch(() => {}); // ход и ошибка видны в самой полоске
-$('paste').onclick = async () => {
-  const text = await navigator.clipboard.readText().catch(() => '');
-  if (!text.trim()) return toast('В буфере обмена пусто');
-  $('url').value = text.trim();
-  $('add-form').requestSubmit();
-};
+// Одна кнопка: поле пустое — берёт ссылку из буфера, заполнено — добавляет.
+const saveText = () => setText($('save'), $('url').value.trim() ? 'Добавить' : 'Вставить из буфера');
+$('url').oninput = saveText;
 $('add-form').onsubmit = async (e) => {
   e.preventDefault();
+  if (!$('url').value.trim()) {
+    const text = await navigator.clipboard.readText().catch(() => '');
+    if (!/https(:\/\/|%3A)|^\s*happ:\/\//i.test(text)) return toast('В буфере нет ссылки подписки. Скопируйте её и нажмите ещё раз.');
+    $('url').value = text.trim();
+  }
   $('save').disabled = true;
   setText($('save'), 'Загружаю серверы…');
   const res = await ask('add', { url: $('url').value });
   $('save').disabled = false;
-  setText($('save'), 'Добавить');
+  saveText();
   if (!res?.error) go('home');
 };
+
+saveText();
 
 chrome.runtime.onMessage.addListener((m) => {
   if (m.event === 'state') { state = m.state; render(); }
