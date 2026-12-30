@@ -84,7 +84,7 @@ async function guarded(popup) {
   const sub = { id: 'abcdef123456', url: 'https://example.invalid/', name: 'Проверка', servers: ['Нет'], notes: {}, params: {}, updated: Date.now() };
   await popup(`
     await chrome.storage.local.set({ subs: [${JSON.stringify(sub)}], selected: { sub: '${sub.id}', name: 'Нет' }, on: true, chosen: { guard: true, notify: false } });
-    setTimeout(() => chrome.runtime.reload(), 100);`);
+    chrome.runtime.reload();`).catch(() => {}); // страница закрывается вместе с расширением
   await sleep(1500);
   const value = await popup('return JSON.stringify((await chrome.proxy.settings.get({})).value);');
   check('после перезапуска сайты закрыты, пока VPN не вернётся', value.includes('"port":9'));
