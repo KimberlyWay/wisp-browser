@@ -34,7 +34,7 @@ jobs:
           node pack/xray.js
           node pack/pack.js WISP-VPN.zip
           sha256sum WISP-VPN.zip | tee WISP-VPN.zip.sha256
-          /c/Windows/System32/tar.exe -tf WISP-VPN.zip
+          unzip -t WISP-VPN.zip
 
       - name: Выпуск
         if: startsWith(github.ref, 'refs/tags/v')

@@ -2,7 +2,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const zip = require('./zip');
 
 const ROOT = path.join(__dirname, '..');
 const out = path.resolve(process.argv[2]);
@@ -21,7 +21,6 @@ fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(top, 'LICENSE.txt'));
 const nodeLicense = path.join(path.dirname(process.execPath), 'LICENSE');
 if (fs.existsSync(nodeLicense)) fs.copyFileSync(nodeLicense, path.join(app, 'node-LICENSE.txt'));
 
-fs.rmSync(out, { force: true });
-execFileSync('C:/Windows/System32/tar.exe', ['--options', 'hdrcharset=UTF-8', '-a', '-c', '-f', out, '-C', temp, 'WISP-VPN'], { stdio: 'inherit' });
+zip(top, out);
 fs.rmSync(temp, { recursive: true });
 console.log(out, Math.round(fs.statSync(out).size / 2 ** 20) + ' МБ');
