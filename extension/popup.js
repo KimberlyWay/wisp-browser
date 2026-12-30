@@ -372,6 +372,8 @@ $('sheet').onkeydown = (e) => {
 // ---------- главный экран ----------
 
 const groups = new Map();
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const hang = Scene.photo($('power'));
 
 // Длинное имя сервера чуть уменьшаем, чтобы флаг не уезжал на вторую строку.
 function setHeading(text) {
@@ -390,18 +392,18 @@ function renderHome() {
   const { connected, connecting, blocked, ip } = state;
   const lost = !connecting && blocked;
   const { classList } = document.body;
-  if (connected && classList.contains('busy')) classList.add('fresh'); // вспышка, только когда подключились при открытом окошке
   classList.toggle('on', !!connected);
   classList.toggle('busy', !!connecting);
   classList.toggle('lost', lost);
-  if (!connected) classList.remove('fresh');
+  const mode = connecting ? 'busy' : lost ? 'lost' : connected ? 'on' : 'off';
+  if (hang(mode)) $('now').animate([{ opacity: 0 }, { opacity: 1 }], { duration: calm ? 0 : 450, easing: 'ease-out' });
   setText($('status').lastChild, connecting ? 'Подключаюсь' : lost ? 'Нет связи' : connected ? 'Подключено' : 'Отключено');
   const act = connecting ? 'Отменить' : connected || lost ? 'Отключить' : 'Подключить';
   setText($('act'), act);
   $('power').title = act;
   $('power').setAttribute('aria-label', act);
   if (connected) tick();
-  else setText($('now'), connecting ? 'Секунду…' : lost ? 'Нет связи' : act);
+  else setText($('now'), connecting ? 'Подключаю…' : lost ? 'Нет связи' : act);
 
   const current = connecting || connected || state.selected;
   const twins = state.subs.filter((s) => s.servers.includes(current?.name)).length > 1;
@@ -419,7 +421,7 @@ function renderHome() {
     if ($('list').children[i] !== group.node) $('list').insertBefore(group.node, $('list').children[i] || null);
   });
   if (state.settings.decor) {
-    Scene.cap($('power'), { seed: 71, t: 11, drip: 8, rad: 3, in0: 0.5, edge: 16, y: 2, sh: 0.3, hi: [253, 251, 255], lo: [176, 160, 214] });
+    Scene.cap($('power').querySelector('.print'), { seed: 71, t: 11, drip: 8, rad: 3, in0: 0.5, edge: 16, y: 2, sh: 0.3, hi: [253, 251, 255], lo: [176, 160, 214] });
     document.querySelectorAll('.card.sub').forEach((card, i) => Scene.cap(card, { seed: 131 + i * 37, t: 12, drip: 5, rad: 18, in0: 5, edge: 30, y: 1, sh: 0.5, hi: [240, 234, 252], lo: [128, 112, 170] }));
   }
 }

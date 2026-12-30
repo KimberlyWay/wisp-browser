@@ -154,6 +154,94 @@ const Scene = (() => {
     svg.innerHTML = html;
   }
 
+  // ---------- живой снимок ----------
+
+  // Физика та же, что на сайте: лента пружинит, снимок можно потянуть. Свет догоняет цель плавно,
+  // поэтому смена состояния в любой момент не даёт рывка.
+  function photo(button) {
+    const print = button.querySelector('.print'), tape = button.querySelector('.tape');
+    const BASE = -3, TAPE = 25; // наклон в покое и длина ленты
+    const S = { x: 0, y: 0, a: BASE }, V = { x: 0, y: 0, a: 0 };
+    let mode = '', light = 0, speed = 0, pushed = -1e9, aimed = false, hold = null, pulled = false, seen = '', last = 0;
+
+    const goal = (t) => ({ on: 1, busy: 0.33 + 0.07 * Math.sin(t / 295) }[mode] ?? (aimed && mode === 'off' ? 0.13 : 0));
+    const limit = (v, m) => clamp(v, -m, m);
+
+    function put() {
+      print.style.transform = `translate(${S.x.toFixed(2)}px,${S.y.toFixed(2)}px) rotate(${S.a.toFixed(3)}deg)`;
+      // верхний край ленты остаётся на стене, нижний уходит за снимком
+      tape.style.transform = `rotate(-4deg) matrix(1,0,${(S.x / TAPE).toFixed(3)},${Math.max(0.4, 1 + S.y / TAPE).toFixed(3)},0,0)`;
+      const now = light.toFixed(3) + ' ' + clamp(speed * 1.15, 0, 1).toFixed(3);
+      if (now === seen) return;
+      seen = now;
+      const [a, b] = now.split(' ');
+      button.style.setProperty('--light', a);
+      button.style.setProperty('--rim', b);
+    }
+
+    function loop(t) {
+      requestAnimationFrame(loop);
+      if (t - last < 6.5) return;
+      const ms = clamp(t - last, 0, 32), k = ms / 16, s = ms / 1000;
+      last = t;
+      if (!hold) {
+        // в момент подключения снимок один раз мягко клонится вправо и возвращается
+        const p = clamp((t - pushed) / 1500, 0, 1), lean = 6 * Math.sin(Math.PI * p) ** 2;
+        const rest = BASE + Math.sin(t / 2600) * 0.5 + lean;
+        V.x += (-0.05 * S.x - 0.19 * V.x) * k; V.y += (-0.05 * S.y - 0.19 * V.y) * k; V.a += (-0.045 * (S.a - rest) - 0.19 * V.a) * k;
+        S.x += V.x * k; S.y += V.y * k; S.a += V.a * k;
+      }
+      const w = mode === 'on' ? 3.4 : 5;
+      speed += (w * w * (goal(t) - light) - 2 * w * speed) * s;
+      light = clamp(light + speed * s, 0, 1);
+      put();
+    }
+
+    button.addEventListener('pointerenter', () => { aimed = true; button.classList.add('aim'); });
+    button.addEventListener('pointerleave', () => { aimed = false; button.classList.remove('aim'); });
+    button.addEventListener('pointerdown', (e) => {
+      if (e.button || still) return;
+      hold = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now() };
+      pulled = false;
+      button.setPointerCapture(e.pointerId);
+    });
+    button.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== hold?.id) return;
+      const dx = e.clientX - hold.x, dy = e.clientY - hold.y, d = Math.hypot(dx, dy) || 1;
+      if (d > 5) pulled = true;
+      if (!pulled) return;
+      // чем дальше тянешь, тем сильнее держит лента
+      const far = 120 * (1 - Math.exp(-d / 132)), rx = dx / d * far, ry = dy / d * far, now = performance.now(), k = 16 / Math.max(1, now - hold.t);
+      const next = { x: rx * 0.55, y: ry * 0.55, a: BASE - Math.atan2(rx, 150) * 66 };
+      for (const i of ['x', 'y', 'a']) { V[i] = (next[i] - S[i]) * k; S[i] = next[i]; }
+      hold.t = now;
+    });
+    const drop = (e) => {
+      if (e.pointerId !== hold?.id) return;
+      hold = null;
+      setTimeout(() => { pulled = false; }, 60); // нажатие приходит сразу после отпускания, дальше снимок снова кнопка
+      V.x = limit(V.x, 9); V.y = limit(V.y, 9); V.a = limit(V.a, 6);
+    };
+    button.addEventListener('pointerup', drop);
+    button.addEventListener('pointercancel', drop);
+    // потянули за снимок: это не нажатие
+    button.addEventListener('click', (e) => {
+      if (pulled) { pulled = false; e.stopImmediatePropagation(); return; }
+      button.classList.remove('aim');
+    }, true);
+
+    if (!still) requestAnimationFrame((t) => { last = t; loop(t); });
+
+    return (next) => {
+      if (next === mode) return false;
+      const first = !mode;
+      mode = next;
+      if (first || still) { light = mode === 'on' ? 1 : mode === 'busy' ? 0.33 : 0; speed = 0; put(); }
+      else if (mode === 'busy') pushed = performance.now();
+      return !first;
+    };
+  }
+
   // ---------- снег ----------
 
   let frame = 0;
@@ -165,6 +253,8 @@ const Scene = (() => {
     const stars = Array.from({ length: 5 }, () => ({ x: Math.random() * W, y: Math.random() * H, r: 4 + Math.random() * 3.5, v: 12 + Math.random() * 8, a: 0.16 + Math.random() * 0.14, w: Math.random() * 6, s: (Math.random() - 0.5) * 0.7 }));
     let last = performance.now();
     const step = (now) => {
+      if (!still) frame = requestAnimationFrame(step);
+      if (now > last && now - last < 14) return; // на экранах 144–300 Гц чаще 60 раз в секунду рисовать незачем
       const dt = Math.min(0.1, (now - last) / 1000); // скорость снега не зависит от частоты экрана
       last = now;
       c.clearRect(0, 0, W, H);
@@ -183,10 +273,9 @@ const Scene = (() => {
         }
         c.stroke(); c.restore();
       }
-      frame = still ? 1 : requestAnimationFrame(step);
     };
     step(last);
   }
 
-  return { forest, cap, garland, snow };
+  return { forest, cap, garland, photo, snow };
 })();
