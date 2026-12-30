@@ -1,0 +1,7 @@
+{
+  "name": "com.wisp.browser",
+  "description": "WISP VPN helper",
+  "path": "host.cmd",
+  "type": "stdio",
+  "allowed_origins": ["chrome-extension://gkhdpjmcjlifpkfeldcendmpmfokjhpa/"]
+}

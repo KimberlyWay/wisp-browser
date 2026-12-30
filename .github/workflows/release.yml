@@ -29,15 +29,13 @@ jobs:
       - name: Проверка синтаксиса
         run: for f in *.js extension/*.js pack/*.js; do node --check "$f"; done
 
-      - name: Архив
+      - name: Установщик
         run: |
-          node pack/xray.js
-          node pack/pack.js WISP-VPN.zip
-          sha256sum WISP-VPN.zip | tee WISP-VPN.zip.sha256
-          powershell -NoProfile -Command 'Expand-Archive WISP-VPN.zip check'
-          check/WISP-VPN/app/bin/xray.exe version
-          check/WISP-VPN/app/node.exe --check check/WISP-VPN/app/helper.js
-          ls check/WISP-VPN check/WISP-VPN/app
+          node pack/build.js
+          sha256sum WISP-VPN.exe | tee WISP-VPN.exe.sha256
+
+      - name: Проверка на чистой Windows
+        run: node pack/test.js WISP-VPN.exe
 
       - name: Выпуск
         if: startsWith(github.ref, 'refs/tags/v')
@@ -46,4 +44,4 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           test "v$(node -p "require('./extension/manifest.json').version")" = "$TAG"
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "${TAG#v}" --notes-file "docs/releases/${TAG#v}.md" WISP-VPN.zip WISP-VPN.zip.sha256
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "${TAG#v}" --notes-file "docs/releases/${TAG#v}.md" WISP-VPN.exe WISP-VPN.exe.sha256

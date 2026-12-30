@@ -8,7 +8,7 @@ const VERSION = 'v26.12.22';
 const SHA256 = '911102b2e68f91e38c44a54081657c25c586a1f4119a809b68e24c2e382a369d';
 const bin = path.join(__dirname, '..', 'bin');
 
-(async () => {
+module.exports = (async () => {
   const res = await fetch(`https://github.com/XTLS/Xray-core/releases/download/${VERSION}/Xray-windows-64.zip`);
   if (!res.ok) throw new Error('GitHub ответил ' + res.status);
   const data = Buffer.from(await res.arrayBuffer());

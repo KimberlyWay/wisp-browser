@@ -17,16 +17,27 @@
 
 Нужны Windows 10 или 11 и ссылка подписки.
 
-1. Скачайте [`WISP-VPN.zip`](https://github.com/KimberlyWay/wisp-browser/releases/latest/download/WISP-VPN.zip) и распакуйте: правой кнопкой → *Извлечь все*.
-2. Запустите `install.cmd`. Если Windows покажет предупреждение, нажмите *Подробнее* → *Выполнить в любом случае*. Окно с текстом пока не закрывайте.
-3. В браузере откройте меню → *Расширения* → *Управление расширениями* и включите **Режим разработчика**.
-4. Нажмите *Загрузить распакованное расширение*, щёлкните поле *Папка*, нажмите <kbd>Ctrl</kbd>+<kbd>V</kbd> и *Выбор папки*. Путь уже скопирован.
+1. Скачайте [`WISP-VPN.exe`](https://github.com/KimberlyWay/wisp-browser/releases/latest/download/WISP-VPN.exe) и запустите. Если Windows покажет предупреждение, нажмите *Подробнее* → *Выполнить в любом случае*: у файла нет платной подписи.
+2. Нажмите **Установить**. Установщик покажет следующие шаги, адрес и путь копируются в нём кнопкой.
+3. Откройте в браузере `chrome://extensions` и включите **Режим разработчика**.
+4. Нажмите *Загрузить распакованное расширение*, вставьте путь в поле *Папка* и нажмите *Выбор папки*.
 5. Откройте WISP VPN через значок пазла, вставьте ссылку подписки и нажмите **Добавить**.
 
-Архив и распакованную папку после этого можно удалить. Режим разработчика не выключайте: без него браузер отключит расширение.
+Режим разработчика не выключайте: без него браузер отключит расширение. Права администратора не нужны, скачанный файл потом можно удалить.
 
-**Обновление:** запустите `install.cmd` из нового архива и откройте окошко. Подписки и настройки останутся.
-**Удаление:** уберите расширение в браузере, закройте его и запустите `uninstall.cmd`.
+**Обновление:** скачайте и запустите новый `WISP-VPN.exe`, потом откройте окошко расширения. Подписки и настройки останутся.
+
+**Удаление:** уберите расширение в браузере, затем *Параметры* → *Приложения* → *WISP VPN* → *Удалить*.
+
+<details>
+<summary><b>Если не работает</b></summary>
+
+- **«Нужен помощник».** Запустите `WISP-VPN.exe` ещё раз и нажмите в окошке «Проверить». Если не помогло, антивирус мог убрать `xray.exe` или `node.exe` из папки `%LOCALAPPDATA%\WISP-VPN`. Верните файл и добавьте папку в исключения.
+- **«Прокси браузера занят другим расширением».** Отключите другие VPN-расширения.
+- **Сервер не отвечает.** Выберите другой в списке.
+- **Нужна поддержка.** Шестерёнка → «Отчёт для поддержки» → «Скопировать». Ссылок, ключей и посещённых сайтов в нём нет.
+
+</details>
 
 ## Что умеет
 
@@ -81,7 +92,7 @@
 | [`extension`](extension) | Расширение: окошко, прокси браузера, подписки, уведомления |
 | [`helper.js`](helper.js) | Помощник: загружает подписку, собирает настройки Xray, запускает его и меряет пинг |
 | [`links.js`](links.js) | Разбор ссылок `vless`, `trojan`, `ss` и `vmess` |
-| [`pack`](pack) | Установщик и сборка архива |
+| [`pack`](pack) | Установщик, его сборка и проверка |
 
 Браузер запускает помощника сам и общается с ним через [native messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging). Когда VPN выключен, помощник через минуту закрывается.
 
@@ -92,10 +103,10 @@
 ```powershell
 node pack/xray.js                # скачать Xray и сверить сумму
 node install.js                  # запустить из исходников: потом добавить папку extension в браузер
-node pack/pack.js WISP-VPN.zip   # собрать архив
+node pack/build.js               # собрать WISP-VPN.exe, Inno Setup скачается сам
 ```
 
-Архив в [выпусках](https://github.com/KimberlyWay/wisp-browser/releases) собирает [GitHub Actions](.github/workflows/release.yml) из этого кода.
+Установщик в [выпусках](https://github.com/KimberlyWay/wisp-browser/releases) собирает [GitHub Actions](.github/workflows/release.yml) из этого кода. Там же он ставится на чистую Windows, открывается в Chrome и Edge, обновляется и удаляется.
 
 ## Чего нет
 
@@ -105,4 +116,4 @@ node pack/pack.js WISP-VPN.zip   # собрать архив
 
 ## Лицензия
 
-[GPL-3.0](LICENSE). Чужое в архиве: [Xray](https://github.com/XTLS/Xray-core) (MPL-2.0) со списками [v2fly](https://github.com/v2fly), [Node.js](https://github.com/nodejs/node/blob/main/LICENSE) (MIT), шрифты [Unbounded](https://github.com/googlefonts/unbounded) и [Manrope](https://github.com/googlefonts/manrope) (OFL-1.1), флаги [Twemoji](https://github.com/jdecked/twemoji) (CC BY 4.0) в шрифте от [TalkJS](https://github.com/talkjs/country-flag-emoji-polyfill) (MIT), значки [Lucide](https://lucide.dev) (ISC).
+[GPL-3.0](LICENSE). Чужое внутри: [Xray](https://github.com/XTLS/Xray-core) (MPL-2.0) со списками [v2fly](https://github.com/v2fly), [Node.js](https://github.com/nodejs/node/blob/main/LICENSE) (MIT), шрифты [Unbounded](https://github.com/googlefonts/unbounded) и [Manrope](https://github.com/googlefonts/manrope) (OFL-1.1), флаги [Twemoji](https://github.com/jdecked/twemoji) (CC BY 4.0) в шрифте от [TalkJS](https://github.com/talkjs/country-flag-emoji-polyfill) (MIT), значки [Lucide](https://lucide.dev) (ISC). Установщик сделан на [Inno Setup](https://jrsoftware.org/isinfo.php).

@@ -3,6 +3,8 @@
 /hwid.txt
 /host.cmd
 /com.wisp.browser.json
-# Xray скачивает pack/xray.js
+# Xray и Inno Setup скачивает pack/build.js
 /bin/
 *.zip
+/*.exe
+/*.sha256
