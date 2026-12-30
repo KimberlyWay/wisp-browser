@@ -25,8 +25,15 @@ function registered(browser) {
 }
 const browsers = ['Google\\Chrome', 'Microsoft\\Edge'];
 
-// Расширение в настоящем браузере: помощник должен ответить.
-async function openIn(browser) {
+// Расширение в настоящем браузере спрашивает у помощника отчёт: в нём версии помощника и Xray.
+const ask = `new Promise((done) => {
+  const port = chrome.runtime.connectNative('com.wisp.browser');
+  port.onMessage.addListener((m) => done(m.data?.text || m.error));
+  port.onDisconnect.addListener(() => done(chrome.runtime.lastError?.message || 'связь оборвалась'));
+  port.postMessage({ id: 1, cmd: 'report' });
+  setTimeout(() => done('помощник молчит'), 15000);
+})`;
+async function openIn(browser, extension) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'wisp-test-'));
   const child = spawn(browser, ['--headless=new', '--remote-debugging-pipe', '--enable-unsafe-extension-debugging', '--no-first-run', '--user-data-dir=' + profile, 'about:blank'], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
   const wait = new Map();
@@ -43,12 +50,12 @@ async function openIn(browser) {
     child.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + '\0');
   });
   try {
-    const loaded = await cdp('Extensions.loadUnpacked', { path: at('extension') });
+    const { id: loaded } = await cdp('Extensions.loadUnpacked', { path: extension });
     const { targetId } = await cdp('Target.createTarget', { url: `chrome-extension://${ID}/popup.html` });
     const { sessionId } = await cdp('Target.attachToTarget', { targetId, flatten: true });
-    await sleep(3000);
-    const { result } = await cdp('Runtime.evaluate', { expression: `({ missing: !document.getElementById('missing').hidden, ready: !document.getElementById('gear').hidden, version: chrome.runtime.getManifest().version })`, returnByValue: true }, sessionId);
-    return { id: loaded.id, ...result.value };
+    await sleep(1500);
+    const { result } = await cdp('Runtime.evaluate', { expression: ask, awaitPromise: true, returnByValue: true }, sessionId);
+    return loaded === ID ? String(result.value).split('\n').slice(0, 2).join('; ') : 'другой ID: ' + loaded;
   } finally {
     await cdp('Browser.close').catch(() => {});
     await sleep(1000);
@@ -69,8 +76,8 @@ async function openIn(browser) {
   check('помощник записан в Chrome и Edge', browsers.every(registered));
   if (host === 'com.wisp.browser') {
     for (const [name, file] of [['Chrome', 'C:/Program Files/Google/Chrome/Application/chrome.exe'], ['Edge', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe']]) {
-      const seen = await openIn(file);
-      check(`${name}: расширение открылось, помощник отвечает ${JSON.stringify(seen)}`, seen.id === ID && seen.ready && !seen.missing && fs.existsSync(at('hwid.txt')));
+      const answer = await openIn(file, at('extension'));
+      check(`${name}: ${answer}`, answer.includes('Помощник ' + version) && /Xray \d/.test(answer) && fs.existsSync(at('hwid.txt')));
     }
   }
 
