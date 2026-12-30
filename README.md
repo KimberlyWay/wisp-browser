@@ -1,0 +1,108 @@
+<p><picture>
+  <source media="(max-width: 600px)" srcset="docs/banner-phone.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/banner-dark.svg">
+  <img src="docs/banner-light.svg" width="100%" alt="WISP в браузере: расширение для Chrome и Edge">
+</picture></p>
+
+Расширение для Chrome и Edge на Windows. Вставляете ссылку подписки, выбираете сервер, и через VPN идёт только браузер. Игры, Telegram и остальные программы работают как обычно.
+
+Сделано для [WISP](https://mywisp.uk), но понимает и другие подписки: в формате Xray JSON или списком ссылок `vless`, `trojan`, `ss` и `vmess`.
+
+<p align="center"><img src="docs/window.webp" width="860" alt="Окошко расширения: подключение и серверы, меню подписки, настройки"></p>
+
+> [!NOTE]
+> Браузер сам не умеет VLESS. Поэтому вместе с расширением ставится помощник: программа без окна, которая запускает [Xray](https://github.com/XTLS/Xray-core). В магазине Chrome расширения нет, его добавляют вручную.
+
+## Установка
+
+Нужны Windows 10 или 11 и ссылка подписки.
+
+1. Скачайте [`WISP-VPN.zip`](https://github.com/KimberlyWay/wisp-browser/releases/latest/download/WISP-VPN.zip) и распакуйте: правой кнопкой → *Извлечь все*.
+2. Запустите `install.cmd`. Если Windows покажет предупреждение, нажмите *Подробнее* → *Выполнить в любом случае*. Окно с текстом пока не закрывайте.
+3. В браузере откройте меню → *Расширения* → *Управление расширениями* и включите **Режим разработчика**.
+4. Нажмите *Загрузить распакованное расширение*, щёлкните поле *Папка*, нажмите <kbd>Ctrl</kbd>+<kbd>V</kbd> и *Выбор папки*. Путь уже скопирован.
+5. Откройте WISP VPN через значок пазла, вставьте ссылку подписки и нажмите **Добавить**.
+
+Архив и распакованную папку после этого можно удалить. Режим разработчика не выключайте: без него браузер отключит расширение.
+
+**Обновление:** запустите `install.cmd` из нового архива и откройте окошко. Подписки и настройки останутся.
+**Удаление:** уберите расширение в браузере, закройте его и запустите `uninstall.cmd`.
+
+## Что умеет
+
+- **Несколько подписок.** Обновляются сами так часто, как просит провайдер. Их можно закрепить, свернуть и переименовать.
+- **Пинг каждого сервера** через VPN, по TCP или ICMP. Числом или шкалой.
+- **Список «Напрямую»** для сайтов, которым VPN не нужен. Для остальных действуют маршруты из подписки.
+- **«Не выпускать без VPN».** Если связь оборвётся, сайты через VPN не откроются, пока он не вернётся.
+- **Работает рядом с другим VPN.** Если на компьютере уже включён VPN, к серверам с IP-адресом расширение идёт мимо него.
+- **WebRTC** не показывает настоящий адрес, пока VPN включён.
+- <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> включает и выключает VPN.
+- Снег и гирлянда. Выключаются в настройках.
+
+<details>
+<summary><b>Какие заголовки подписки понимает</b></summary>
+
+Названия те же, что у [Happ](https://www.happ.su/main/dev-docs/app-management). Выбор человека в настройках важнее заголовка.
+
+| Заголовки | Что делают |
+|---|---|
+| `profile-title`, `subscription-userinfo`, `subscription-refill-date` | Имя, трафик, срок и дата сброса |
+| `profile-update-interval`, `subscription-auto-update-enable`, `subscription-auto-update-open-enable` | Как часто обновлять подписку |
+| `announce`, `announce-url`, `support-url`, `profile-web-page-url`, `subscription-renew-url` | Объявление и ссылки под значком ⓘ |
+| `sub-info-text`, `sub-info-color`, `sub-info-button-text`, `sub-info-button-link` | Полоска с сообщением на карточке |
+| `sub-expire`, `sub-expire-button-link` | Предупреждение за три дня до конца |
+| `notify-expire-days`, `notify-traffic-percent`, `notification-subs-expire` | Уведомления о сроке и трафике |
+| `fallback-url`, `new-url`, `new-domain`, `change-user-agent` | Запасной адрес и переезд подписки |
+| `ping-type`, `ping-result`, `check-url-via-proxy`, `proxy-ping-timeout`, `subscription-ping-onopen-enabled` | Как мерить и показывать пинг |
+| `subscriptions-sort-type`, `subscription-pin`, `subscriptions-collapse`, `subscriptions-expand-now` | Порядок и вид списка |
+| `subscription-autoconnect`, `subscription-autoconnect-type` | Подключение при запуске браузера |
+| `exclude-routes`, `exclude-routes-set` | Адреса, которые идут напрямую |
+
+Настройки для TUN, фрагментации, отдельных программ и тем iOS не поддерживаются: в браузере им нет применения.
+
+</details>
+
+## Куда подключается
+
+| Адрес | Зачем |
+|---|---|
+| Ссылка подписки | Список серверов. С запросом уходят случайный номер устройства и версия Windows: по ним провайдер считает устройства |
+| Серверы подписки | Сам VPN и пинг |
+| `gstatic.com/generate_204` | Через VPN: проверка связи и пинг |
+| `cloudflare.com/cdn-cgi/trace` | Через VPN: отвечает ли сервер |
+| `77.88.8.8` | Только если включён другой VPN: найти настоящую сетевую карту |
+
+Посещённые сайты никуда не записываются. Подписки и ключи лежат на компьютере в `%LOCALAPPDATA%\WISP-VPN` и в хранилище расширения. Они не зашифрованы, эту папку никому не отдавайте.
+
+## Как устроено
+
+| Путь | Что там |
+|---|---|
+| [`extension`](extension) | Расширение: окошко, прокси браузера, подписки, уведомления |
+| [`helper.js`](helper.js) | Помощник: загружает подписку, собирает настройки Xray, запускает его и меряет пинг |
+| [`links.js`](links.js) | Разбор ссылок `vless`, `trojan`, `ss` и `vmess` |
+| [`pack`](pack) | Установщик и сборка архива |
+
+Браузер запускает помощника сам и общается с ним через [native messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging). Когда VPN выключен, помощник через минуту закрывается.
+
+## Сборка
+
+Нужен [Node.js](https://nodejs.org) 26. Библиотек нет.
+
+```powershell
+node pack/xray.js                # скачать Xray и сверить сумму
+node install.js                  # запустить из исходников: потом добавить папку extension в браузер
+node pack/pack.js WISP-VPN.zip   # собрать архив
+```
+
+Архив в [выпусках](https://github.com/KimberlyWay/wisp-browser/releases) собирает [GitHub Actions](.github/workflows/release.yml) из этого кода.
+
+## Чего нет
+
+- Linux и macOS.
+- Hysteria 2: такие ссылки пропускаются.
+- Автоматических обновлений.
+
+## Лицензия
+
+[GPL-3.0](LICENSE). Чужое в архиве: [Xray](https://github.com/XTLS/Xray-core) (MPL-2.0) со списками [v2fly](https://github.com/v2fly), [Node.js](https://github.com/nodejs/node/blob/main/LICENSE) (MIT), шрифты [Unbounded](https://github.com/googlefonts/unbounded) и [Manrope](https://github.com/googlefonts/manrope) (OFL-1.1), флаги [Twemoji](https://github.com/jdecked/twemoji) (CC BY 4.0) в шрифте от [TalkJS](https://github.com/talkjs/country-flag-emoji-polyfill) (MIT), значки [Lucide](https://lucide.dev) (ISC).

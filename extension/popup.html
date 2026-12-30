@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<title>WISP VPN</title>
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="popup.css">
+<body>
+
+<!-- контуры значков: Lucide, лицензия ISC -->
+<svg hidden>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></symbol>
+  <symbol id="i-card" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></symbol>
+  <symbol id="i-open" viewBox="0 0 24 24"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M19 12l-7 7-7-7"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+  <symbol id="i-dots" viewBox="0 0 24 24"><g fill="currentColor"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></g></symbol>
+  <symbol id="i-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M21.17 6.81a1 1 0 0 0-3.98-3.98L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5zM15 5l4 4"/></symbol>
+  <symbol id="i-fold" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.3 7.2a8 8 0 1 0 11.4 0"/></symbol>
+</svg>
+
+<canvas id="snow"></canvas>
+
+<header>
+  <button id="back" class="icon" title="Назад" aria-label="Назад" hidden><svg><use href="#i-back"/></svg></button>
+  <img src="img/logo.webp" alt="">
+  <b id="title">WISP VPN</b>
+  <button id="plus" class="icon" title="Добавить подписку" aria-label="Добавить подписку" hidden><svg><use href="#i-plus"/></svg></button>
+  <button id="gear" class="icon" title="Настройки" aria-label="Настройки" hidden><svg><use href="#i-gear"/></svg></button>
+  <svg id="garland" viewBox="0 0 360 26" aria-hidden="true"></svg>
+</header>
+
+<div id="missing" hidden>
+  <p><b>Нужен помощник.</b> Запустите <b>install.cmd</b> из архива с расширением и нажмите «Проверить».</p>
+  <button id="recheck" class="pill" type="button">Проверить</button>
+</div>
+
+<main id="home" hidden>
+  <div class="hero">
+    <button id="power" title="Подключить или отключить" aria-label="Подключить или отключить">
+      <span class="disc"><svg><use href="#i-power"/></svg></span>
+      <svg class="cap" viewBox="0 0 120 120" aria-hidden="true"><path d="M15.5 24.0A58.5 58.5 0 0 1 103.8 23.2C102.3 22.7 97.8 20.8 94.9 19.8C92.0 18.9 89.0 18.7 86.6 17.4C84.2 16.2 82.7 13.1 80.2 12.3C77.8 11.6 74.6 12.7 71.8 12.8C68.9 13.0 66.1 13.8 63.3 13.3C60.4 12.9 57.5 10.6 54.8 10.1C52.0 9.6 49.1 9.4 46.7 10.4C44.3 11.3 42.7 14.6 40.3 15.8C37.9 17.0 35.1 16.8 32.4 17.6C29.7 18.3 27.0 19.1 24.1 20.2C21.3 21.2 17.0 23.4 15.5 24.0Z"/></svg>
+    </button>
+    <div id="status"></div>
+    <div id="where"></div>
+    <div id="live" hidden>
+      <span id="time">00:00:00</span>
+      <span><svg><use href="#i-down"/></svg><i id="down">0 КБ/с</i></span>
+      <span><svg><use href="#i-up"/></svg><i id="up">0 КБ/с</i></span>
+    </div>
+  </div>
+  <div id="list"></div>
+</main>
+
+<section id="add" hidden>
+  <h1 id="add-title"></h1>
+  <p>Вставьте ссылку подписки из личного кабинета.</p>
+  <form id="add-form">
+    <div class="field">
+      <input id="url" type="password" placeholder="https://…" autocomplete="off" spellcheck="false" aria-label="Ссылка подписки">
+      <button id="paste" class="pill" type="button">Вставить</button>
+    </div>
+    <button id="save" class="btn">Добавить</button>
+  </form>
+  <a href="https://cabinet.mywisp.uk" target="_blank">Открыть личный кабинет</a>
+</section>
+
+<section id="settings" hidden></section>
+
+<div id="sheet" hidden>
+  <div class="shade"></div>
+  <div class="panel" role="menu"></div>
+</div>
+<div id="toast" role="status"></div>
+<svg id="forest" viewBox="0 0 360 46" preserveAspectRatio="none" aria-hidden="true"></svg>
+<script src="popup.js"></script>
+</body>
+</html>

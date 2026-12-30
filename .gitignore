@@ -1,0 +1,8 @@
+# доступы и всё, что создаётся на месте
+/data/
+/hwid.txt
+/host.cmd
+/com.wisp.browser.json
+# Xray скачивает pack/xray.js
+/bin/
+*.zip

@@ -1,0 +1,657 @@
+const $ = (id) => document.getElementById(id);
+const SVG = 'http://www.w3.org/2000/svg';
+let state = null;
+let view = 'home';
+
+// ---------- мелочи ----------
+
+function el(tag, props = {}, ...kids) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...kids);
+  return node;
+}
+
+function draw(parent, tag, attrs) {
+  const node = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  parent.append(node);
+  return node;
+}
+
+function svg(id) {
+  const s = document.createElementNS(SVG, 'svg');
+  draw(s, 'use', { href: '#i-' + id });
+  return s;
+}
+
+// Спидометр собран отдельно, чтобы двигалась только стрелка.
+function gauge() {
+  const s = document.createElementNS(SVG, 'svg');
+  s.setAttribute('viewBox', '0 0 24 24');
+  draw(s, 'path', { d: 'M3.34 19a10 10 0 1 1 17.32 0' });
+  draw(s, 'path', { d: 'm12 14 4-4', class: 'needle' });
+  return s;
+}
+
+function bars(ms) {
+  const level = ms === null ? 0 : ms < 120 ? 4 : ms < 250 ? 3 : ms < 500 ? 2 : 1;
+  const s = document.createElementNS(SVG, 'svg');
+  s.setAttribute('viewBox', '0 0 20 16');
+  s.setAttribute('class', 'bars');
+  for (let i = 0; i < 4; i++) draw(s, 'rect', { x: i * 5, y: 12 - i * 4, width: 3.4, height: 4 + i * 4, rx: 1, opacity: i < level ? 1 : 0.22 });
+  return s;
+}
+
+function iconButton(picture, title, onclick, cls = '') {
+  const b = el('button', { className: `icon ${cls}`, title, onclick, type: 'button' }, picture);
+  b.setAttribute('aria-label', title);
+  return b;
+}
+
+// Анимация всегда доигрывает круг до конца, а не обрывается на середине.
+function working(button, name, active) {
+  button.classList.toggle('work', active);
+  const { classList } = button;
+  if (active) { classList.add(name); button.stopping = false; return; }
+  if (!classList.contains(name) || button.stopping) return;
+  button.stopping = true;
+  const [motion] = button.getAnimations({ subtree: true }).filter((a) => a.animationName === (name === 'spin' ? 'spin' : 'sweep'));
+  if (!motion) { classList.remove(name); button.stopping = false; return; }
+  const { duration } = motion.effect.getComputedTiming();
+  setTimeout(() => { if (button.stopping) { classList.remove(name); button.stopping = false; } }, duration - (motion.currentTime % duration));
+}
+
+const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+
+function toast(text, good) {
+  $('toast').textContent = text;
+  $('toast').className = good ? 'show good' : 'show';
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { $('toast').className = good ? 'good' : ''; }, good ? 2500 : 5000);
+}
+
+async function ask(cmd, args = {}) {
+  const res = await chrome.runtime.sendMessage({ cmd, ...args }).catch((e) => ({ error: e.message }));
+  if (res?.state) state = res.state;
+  if (res?.error && !state?.missing) toast(res.error);
+  else if (!$('toast').classList.contains('good')) $('toast').className = '';
+  render();
+  return res;
+}
+
+async function copy(text, done) {
+  await navigator.clipboard.writeText(text);
+  toast(done, true);
+}
+
+const comma = (n, digits) => n.toFixed(digits).replace('.', ',');
+const gb = (bytes) => comma(bytes / 2 ** 30, bytes / 2 ** 30 < 10 ? 1 : 0);
+const speed = (b) => (b >= 2 ** 20 ? `${comma(b / 2 ** 20, b < 10 * 2 ** 20 ? 1 : 0)} МБ/с` : `${Math.round(b / 1024)} КБ/с`);
+const plural = (n, one, few, many) => {
+  const a = n % 10, b = n % 100;
+  return `${n} ${a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many}`;
+};
+const inDays = (n) => plural(n, 'день', 'дня', 'дней');
+const same = (a, b) => !!a && !!b && a.sub === b.sub && a.name === b.name;
+const yes = (v) => v === '1' || v === 'true';
+const safeLink = (v) => (/^(https?|tg):\/\//i.test(v || '') ? v : '');
+const flag = (code) => (/^[A-Z]{2}$/.test(code) ? String.fromCodePoint(...[...code].map((c) => 127397 + c.charCodeAt())) : '');
+const link = (href, textContent, className = '') => el('a', { href, textContent, className, target: '_blank', rel: 'noreferrer' });
+
+function ago(time) {
+  const min = Math.floor((Date.now() - time) / 60000);
+  if (min < 1) return 'Обновлена только что';
+  if (min < 60) return `Обновлена ${min} мин назад`;
+  const h = Math.floor(min / 60);
+  return `Обновлена ${h < 24 ? h + ' ч' : inDays(Math.floor(h / 24))} назад`;
+}
+
+// Сегодня — время, раньше — дата.
+function clock(time) {
+  const date = new Date(time);
+  return date.toDateString() === new Date().toDateString()
+    ? date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+    : date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
+}
+
+// ---------- сервер в списке ----------
+
+function makeRow(id, name) {
+  const target = { sub: id, name };
+  const title = el('span', { className: 'title', textContent: name, title: name });
+  const caption = el('small');
+  const ms = el('button', { className: 'ms', type: 'button', title: 'Измерить этот сервер' });
+  ms.onclick = (e) => {
+    e.stopPropagation();
+    if (!state.pinging[id]) ask('ping', { sub: id, name });
+  };
+  const node = el('div', { className: 'server', tabIndex: 0 }, el('div', { className: 'name' }, title, caption), ms);
+  node.onclick = () => { if (!same(target, state.connected)) ask('select', { target }); };
+  node.onkeydown = (e) => { if (e.key === 'Enter' && e.target === node) node.click(); };
+
+  let shown = '';
+  return {
+    node,
+    update(sub) {
+      node.classList.toggle('sel', same(target, state.connecting || state.connected || state.selected));
+      setText(caption, sub.notes?.[name] || '');
+      const value = state.pings[id]?.[name];
+      const waits = !!state.pending[id]?.includes(name);
+      const icons = state.settings.pingView === 'icon';
+      const mark = `${value} ${value === undefined && waits} ${icons}`;
+      ms.classList.toggle('wait', waits);
+      if (mark === shown) return;
+      shown = mark;
+      ms.classList.remove('good', 'mid', 'bad');
+      if (value === undefined) return waits ? ms.replaceChildren('•••') : ms.replaceChildren(gauge());
+      ms.classList.add(value === null || value >= 500 ? 'bad' : value < 200 ? 'good' : 'mid');
+      ms.replaceChildren(icons ? bars(value) : value === null ? 'нет ответа' : `${value} мс`);
+    },
+  };
+}
+
+// ---------- подписка ----------
+
+// Закрепление: своё решение важнее присланного провайдером.
+const isPinned = (sub) => sub.pinned ?? yes(sub.params?.['subscription-pin']);
+
+function hoursText(sub) {
+  const { update: mode } = state.settings;
+  const p = sub.params || {};
+  const off = mode === '0' || (mode === 'auto' && ['0', 'false'].includes(p['subscription-auto-update-enable']));
+  const hours = mode === 'auto' ? Math.max(1, parseInt(p['profile-update-interval'], 10) || 12) : Number(mode);
+  return off ? 'вручную' : `авто ${hours} ч`;
+}
+
+async function update(id) {
+  const res = await ask('refresh', { sub: id });
+  if (!res?.error) toast('Подписка обновлена', true);
+}
+
+// Полоска на карточке, логика как в Happ: конец подписки важнее сообщения провайдера.
+function noticeOf(sub) {
+  const p = sub.params || {};
+  const rest = sub.expire ? (sub.expire * 1000 - Date.now()) / 86400000 : Infinity;
+  if (yes(p['sub-expire']) && rest <= 3) {
+    const text = rest <= 0 ? 'Подписка закончилась' : `Закончится ${rest < 1 ? 'меньше чем через сутки' : 'через ' + inDays(Math.floor(rest))}`;
+    return { text, color: rest <= 0 ? 'red' : 'amber', button: 'Продлить', href: safeLink(p['sub-expire-button-link']) };
+  }
+  if (!p['sub-info-text'] || p['sub-info-text'] === '0') return null;
+  return {
+    text: p['sub-info-text'].slice(0, 200),
+    color: ['red', 'green'].includes(p['sub-info-color']) ? p['sub-info-color'] : 'blue',
+    button: (p['sub-info-button-text'] || '').slice(0, 25),
+    href: safeLink(p['sub-info-button-link']),
+  };
+}
+
+const letters = (s) => s.replace(/^[^\p{L}\p{N}]+/u, '');
+
+function makeGroup(id) {
+  const name = el('span', { className: 'title' });
+  const mark = svg('pin');
+  mark.setAttribute('class', 'pinned');
+  const when = el('small');
+  const ping = iconButton(gauge(), 'Пинг всех серверов', () => ask('ping', { sub: id }));
+  const reload = iconButton(svg('refresh'), 'Обновить подписку', () => update(id));
+  const dots = iconButton(svg('dots'), 'Ещё', () => openMenu(id));
+  let sub = null;
+  const fold = iconButton(svg('fold'), 'Свернуть или развернуть', () => ask('fold', { sub: id, closed: !sub.closed }), 'fold');
+  const fill = el('i');
+  const used = el('b');
+  const total = el('span');
+  const until = el('span');
+  const info = iconButton(svg('info'), 'О подписке', () => openInfo(id));
+  const fail = el('div', { className: 'fail', hidden: true });
+  const banner = el('div', { className: 'banner', hidden: true });
+  const servers = el('div', { className: 'servers' });
+  const node = el('div', { className: 'group' },
+    el('div', { className: 'card sub' },
+      el('div', { className: 'top' }, fold, el('div', { className: 'names' }, el('div', { className: 'label' }, name, mark), when), reload, ping, info, dots),
+      el('div', { className: 'bar' }, fill),
+      el('div', { className: 'info' }, el('span', {}, used, total), until), fail, banner),
+    servers);
+  const rows = new Map();
+  let order = [];
+  let bannerMark = '';
+
+  function paintBanner() {
+    const notice = noticeOf(sub);
+    const mark = JSON.stringify(notice);
+    if (mark === bannerMark) return;
+    bannerMark = mark;
+    banner.hidden = !notice;
+    if (!notice) return;
+    banner.className = 'banner ' + notice.color;
+    banner.replaceChildren(el('span', { textContent: notice.text }));
+    if (notice.href && notice.button) banner.append(link(notice.href, notice.button, 'pill'));
+  }
+
+  return {
+    node,
+    rows,
+    update(next) {
+      sub = next;
+      const p = sub.params || {};
+      const canFold = !['0', 'false'].includes(p['subscriptions-collapse']);
+      setText(name, sub.name);
+      name.title = sub.name;
+      mark.style.display = isPinned(sub) ? '' : 'none';
+      setText(when, `Обновлена ${clock(sub.updated)} · ${hoursText(sub)}`);
+      fold.hidden = !canFold;
+      node.classList.toggle('closed', canFold && !!sub.closed);
+
+      const all = state.pinging[id] === true;
+      working(ping, 'beat', all);
+      ping.title = all ? 'Остановить пинг' : 'Пинг всех серверов';
+      working(reload, 'spin', !!state.loading[id]);
+
+      const share = sub.total ? Math.min(1, sub.used / sub.total) : 0;
+      fill.style.width = (sub.total ? Math.max(share * 100, 1.5) : 100) + '%';
+      fill.classList.toggle('warn', share >= 0.85);
+      setText(used, gb(sub.used) + (sub.total ? '' : ' ГБ'));
+      setText(total, sub.total ? ` из ${gb(sub.total)} ГБ` : ' без лимита');
+      const rest = (sub.expire * 1000 - Date.now()) / 86400000;
+      const date = new Date(sub.expire * 1000).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' }).replace(' г.', '');
+      setText(until, !sub.expire ? 'без срока' : rest <= 0 ? 'закончилась' : `до ${date} · ${rest < 1 ? 'меньше суток' : inDays(Math.floor(rest))}`);
+      until.classList.toggle('end', !!sub.expire && rest <= 3);
+
+      fail.hidden = !sub.error;
+      setText(fail, sub.error ? 'Не обновилась: ' + sub.error : '');
+      paintBanner();
+
+      // Порядок меняем, только когда пинг закончился: строки не прыгают под рукой.
+      const { sort } = state.settings;
+      if (!all || order.length !== sub.servers.length) {
+        const ms = (n) => state.pings[id]?.[n] ?? Infinity;
+        order = [...sub.servers];
+        if (sort === 'ping') order.sort((a, b) => ms(a) - ms(b) || 0);
+        if (sort === 'alphabet') order.sort((a, b) => letters(a).localeCompare(letters(b), 'ru'));
+      }
+      for (const [key, row] of rows) if (!order.includes(key)) { row.node.remove(); rows.delete(key); }
+      order.forEach((key, i) => {
+        if (!rows.has(key)) rows.set(key, makeRow(id, key));
+        const row = rows.get(key);
+        row.update(sub);
+        if (servers.children[i] !== row.node) servers.insertBefore(row.node, servers.children[i] || null);
+      });
+    },
+  };
+}
+
+// ---------- меню подписки, выезжает снизу ----------
+
+function closeMenu() {
+  const { hidden } = $('sheet');
+  if (hidden || $('sheet').className) return;
+  $('sheet').className = 'leaving';
+  setTimeout(() => { $('sheet').hidden = true; $('sheet').className = ''; }, 180);
+}
+
+function openMenu(id) {
+  const sub = state.subs.find((s) => s.id === id);
+  const panel = $('sheet').querySelector('.panel');
+  const item = (icon, text, run, cls = '') => {
+    const b = el('button', { type: 'button', className: cls, onclick: () => run(b) }, svg(icon), el('span', { textContent: text }));
+    b.setAttribute('role', 'menuitem');
+    return b;
+  };
+  const then = (run) => () => { closeMenu(); run(); };
+  const pinned = isPinned(sub);
+
+  const rename = () => {
+    const input = el('input', { value: sub.name, maxLength: 40, spellcheck: false });
+    input.setAttribute('aria-label', 'Название подписки');
+    const form = el('form', { className: 'inline' }, input, el('button', { className: 'pill', textContent: 'Сохранить' }));
+    form.onsubmit = (e) => { e.preventDefault(); closeMenu(); ask('rename', { sub: id, name: input.value }); };
+    panel.replaceChildren(el('i', { className: 'grip' }), el('b', { textContent: 'Название подписки' }), form);
+    input.select();
+  };
+  const remove = (button) => {
+    if (button.classList.contains('sure')) { closeMenu(); return ask('remove', { sub: id }); }
+    button.classList.add('sure');
+    setText(button.lastChild, 'Точно удалить? Нажмите ещё раз');
+  };
+
+  panel.replaceChildren(
+    el('i', { className: 'grip' }),
+    el('b', { textContent: sub.name }),
+    item('refresh', 'Обновить подписку', then(() => update(id))),
+    item('gauge', state.pinging[id] ? 'Остановить пинг' : 'Пинг', then(() => ask('ping', { sub: id }))),
+    item('edit', 'Переименовать', rename),
+    item('copy', 'Скопировать ссылку', then(() => copy(sub.url, 'Ссылка скопирована'))),
+    item('pin', pinned ? 'Открепить' : 'Закрепить', then(() => ask('pin', { sub: id, pinned: !pinned }))),
+    item('trash', 'Удалить', remove, 'danger'));
+  $('sheet').className = '';
+  $('sheet').hidden = false;
+  panel.querySelector('button').focus({ focusVisible: false });
+}
+
+// Что прислал провайдер: объявление и ссылки.
+function openInfo(id) {
+  const sub = state.subs.find((s) => s.id === id);
+  const p = sub.params || {};
+  const parts = [el('i', { className: 'grip' }), el('b', { textContent: sub.name })];
+  if (p.announce) parts.push(el('p', { textContent: p.announce.slice(0, 200) }));
+
+  const reset = Number(p['subscription-refill-date']) * 1000;
+  if (reset > Date.now() && !/сброс/i.test(p.announce || '')) {
+    parts.push(el('small', { textContent: 'Сброс трафика ' + new Date(reset).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' }) }));
+  }
+  const item = (icon, text, href) => {
+    if (!safeLink(href)) return;
+    const row = link(href, '');
+    row.append(svg(icon), el('span', { textContent: text }));
+    row.setAttribute('role', 'menuitem');
+    parts.push(row);
+  };
+  item('card', 'Продлить подписку', p['subscription-renew-url'] || p['sub-expire-button-link']);
+  item('chat', 'Поддержка', p['support-url']);
+  item('open', 'Страница подписки', p['profile-web-page-url']);
+  if (p['announce-url'] !== p['support-url']) item('info', 'Подробнее', p['announce-url']);
+  if (parts.length === 2) parts.push(el('small', { textContent: 'Провайдер ничего не прислал' }));
+
+  $('sheet').querySelector('.panel').replaceChildren(...parts);
+  $('sheet').className = '';
+  $('sheet').hidden = false;
+}
+
+$('sheet').querySelector('.shade').onclick = closeMenu;
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !$('sheet').hidden) { e.preventDefault(); closeMenu(); }
+});
+$('sheet').onkeydown = (e) => {
+  const items = [...$('sheet').querySelectorAll('[role=menuitem]')];
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (step && items.length) {
+    e.preventDefault();
+    items[(items.indexOf(document.activeElement) + step + items.length) % items.length].focus();
+  }
+};
+
+// ---------- главный экран ----------
+
+const groups = new Map();
+let scrolled = false;
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function renderHome() {
+  const { connected, connecting, blocked, ip } = state;
+  const lost = !connecting && blocked;
+  document.body.classList.toggle('on', !!connected);
+  document.body.classList.toggle('busy', !!connecting);
+  document.body.classList.toggle('lost', lost);
+  setText($('status'), connecting ? 'Подключаюсь…' : lost ? 'Нет связи' : connected ? 'Подключено' : 'Отключено');
+  $('power').title = connected || connecting || lost ? 'Отключить' : 'Подключить';
+
+  const current = connecting || connected || state.selected;
+  const twins = state.subs.filter((s) => s.servers.includes(current?.name)).length > 1;
+  const owner = twins ? ` · ${state.subs.find((s) => s.id === current.sub)?.name}` : '';
+  setText($('where'), lost ? 'Интернет в браузере закрыт, пробую снова' : ip?.lost ? 'Сервер не отвечает, выберите другой' : current ? current.name + owner : '');
+  $('live').hidden = !connected;
+
+  const subs = [...state.subs].sort((a, b) => isPinned(b) - isPinned(a));
+  for (const [id, group] of groups) if (!subs.some((s) => s.id === id)) { group.node.remove(); groups.delete(id); }
+  subs.forEach((sub, i) => {
+    if (!groups.has(sub.id)) groups.set(sub.id, makeGroup(sub.id));
+    const group = groups.get(sub.id);
+    group.update(sub);
+    if ($('list').children[i] !== group.node) $('list').insertBefore(group.node, $('list').children[i] || null);
+  });
+  if (!scrolled && current) {
+    scrolled = true;
+    groups.get(current.sub)?.rows.get(current.name)?.node.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+
+// ---------- скорость и время ----------
+
+let before = null;
+async function pulse() {
+  if (!state?.connected || view !== 'home') { before = null; return; }
+  const sec = Math.max(0, Math.floor((Date.now() - state.since) / 1000));
+  const two = (n) => String(n).padStart(2, '0');
+  setText($('time'), `${two(Math.floor(sec / 3600))}:${two(Math.floor(sec / 60) % 60)}:${two(sec % 60)}`);
+  const res = await chrome.runtime.sendMessage({ cmd: 'stats' }).catch(() => null);
+  if (!res?.data) return;
+  const now = { ...res.data, at: performance.now() };
+  if (before) {
+    const rate = (key) => Math.max(0, (now[key] - before[key]) / ((now.at - before.at) / 1000));
+    setText($('down'), speed(rate('down')));
+    setText($('up'), speed(rate('up')));
+  }
+  before = now;
+}
+setInterval(pulse, 1000);
+
+// ---------- настройки ----------
+
+const controls = []; // функции, которые подтягивают вид под текущее состояние
+
+function row(title, note, control, tag = 'label') {
+  const caption = el('small', { textContent: note });
+  return Object.assign(el(tag, {}, el('div', { className: 'text' }, title, caption), control), { caption });
+}
+
+function toggleRow(key, title, note) {
+  const box = el('input', { type: 'checkbox', className: 'switch' });
+  box.onchange = () => ask('set', { key, value: box.checked });
+  controls.push(() => { box.checked = state.settings[key]; });
+  return row(title, note, box);
+}
+
+function selectRow(key, title, note, options) {
+  const box = el('select', {}, ...options.map(([value, text]) => el('option', { value, textContent: text })));
+  box.onchange = () => ask('set', { key, value: box.value });
+  controls.push(() => { box.value = String(state.settings[key]); });
+  return row(title, note, box);
+}
+
+function subRow(sub) {
+  const name = el('input', { className: 'edit', value: sub.name, title: 'Нажмите, чтобы переименовать', maxLength: 40, spellcheck: false });
+  name.setAttribute('aria-label', 'Название подписки');
+  name.onchange = () => ask('rename', { sub: sub.id, name: name.value });
+  name.onkeydown = (e) => { if (e.key === 'Enter') name.blur(); };
+  const remove = iconButton(svg('trash'), 'Удалить подписку', () => {
+    if (remove.classList.contains('sure')) return ask('remove', { sub: sub.id });
+    remove.classList.add('sure');
+    toast(`Нажмите ещё раз, чтобы удалить «${sub.name}»`);
+    setTimeout(() => remove.classList.remove('sure'), 4000);
+  }, 'danger');
+  return el('div', {},
+    el('div', { className: 'text' }, name, el('small', { textContent: `${plural(sub.servers.length, 'сервер', 'сервера', 'серверов')}. ${ago(sub.updated)}` })),
+    iconButton(svg('copy'), 'Скопировать ссылку', () => copy(sub.url, 'Ссылка скопирована')),
+    remove);
+}
+
+function sitesCard() {
+  const hint = el('small', { textContent: 'Эти сайты открываются мимо VPN. Для остальных действуют маршруты из подписки.' });
+  const chips = el('div', { className: 'chips' });
+  const input = el('input', { placeholder: 'example.com', spellcheck: false, autocomplete: 'off' });
+  input.setAttribute('aria-label', 'Адрес сайта');
+  const form = el('form', { className: 'inline' }, input, el('button', { className: 'pill', textContent: 'Добавить' }));
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    let host = input.value.trim().toLowerCase();
+    try { host = new URL(/^https?:\/\//.test(host) ? host : 'http://' + host).hostname.replace(/^www\./, ''); } catch {}
+    const res = await ask('site', { host, listed: true });
+    if (!res?.error) input.value = '';
+  };
+  let shown = '';
+  controls.push(() => {
+    const { sites } = state.settings;
+    if (shown === sites.join()) return;
+    shown = sites.join();
+    chips.replaceChildren(...sites.map((host) => el('span', { className: 'chip' }, host,
+      iconButton(svg('close'), 'Убрать из списка', () => ask('site', { host, listed: false }), 'small'))));
+  });
+  return el('div', { className: 'card pad' }, hint, chips, form);
+}
+
+function buildSettings() {
+  const subs = el('div', { className: 'card rows' });
+  const more = el('button', { className: 'more', type: 'button', onclick: () => go('add') }, svg('plus'), 'Добавить подписку');
+  const support = link('', 'Поддержка');
+  let shown = '';
+  controls.push(() => {
+    const mark = JSON.stringify(state.subs.map((s) => [s.id, s.name, s.servers.length, ago(s.updated)]));
+    const href = state.subs.map((s) => safeLink(s.params?.['support-url'])).find(Boolean);
+    support.hidden = !href;
+    if (href) support.href = href;
+    if (mark === shown) return;
+    shown = mark;
+    subs.replaceChildren(...state.subs.map(subRow), more);
+  });
+
+  const hotkey = row('Горячая клавиша', '', el('button', {
+    className: 'pill', type: 'button', textContent: 'Изменить', onclick: () => chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }),
+  }), 'div');
+  chrome.commands.getAll().then((list) => {
+    const key = list.find((c) => c.name === 'toggle')?.shortcut;
+    setText(hotkey.caption, key ? `${key} включает и выключает VPN` : 'Не назначена');
+  });
+  const report = row('Отчёт для поддержки', 'Без ссылок, ключей и посещённых сайтов', el('button', {
+    className: 'pill', type: 'button', textContent: 'Скопировать',
+    onclick: async () => {
+      const res = await ask('report');
+      if (res?.data) copy(res.data, 'Отчёт скопирован');
+    },
+  }), 'div');
+
+  $('settings').append(
+    el('h2', { textContent: 'Подписки' }), subs,
+    el('h2', { textContent: 'Напрямую' }), sitesCard(),
+    el('h2', { textContent: 'Серверы' }),
+    el('div', { className: 'card rows' },
+      selectRow('update', 'Обновлять подписки', 'Обновляются сами, даже если окно закрыто',
+        [['auto', 'Как у провайдера'], ['1', 'Каждый час'], ['6', 'Раз в 6 часов'], ['24', 'Раз в сутки'], ['0', 'Вручную']]),
+      selectRow('sort', 'Порядок', 'Как расположить серверы',
+        [['without', 'Как в подписке'], ['ping', 'Сначала быстрые'], ['alphabet', 'По алфавиту']]),
+      selectRow('pingType', 'Вид пинга', 'Через VPN — самый честный',
+        [['proxy', 'Через VPN'], ['proxy-head', 'Через VPN, HEAD'], ['tcp', 'TCP'], ['icmp', 'ICMP']]),
+      selectRow('pingView', 'Показывать пинг', 'Число или шкала', [['time', 'Числом'], ['icon', 'Шкалой']]),
+      toggleRow('pingOnOpen', 'Пинг при открытии', 'Не чаще раза в пять минут')),
+    el('h2', { textContent: 'Защита' }),
+    el('div', { className: 'card rows' },
+      toggleRow('guard', 'Не выпускать без VPN', 'Если связь оборвётся, сайты не откроются, пока VPN не вернётся'),
+      toggleRow('notify', 'Уведомления', 'Конец подписки, трафик, обрыв VPN')),
+    el('h2', { textContent: 'Общие' }),
+    el('div', { className: 'card rows' },
+      toggleRow('autoStart', 'Включать вместе с браузером', 'Если VPN был включён перед закрытием'),
+      toggleRow('decor', 'Новогоднее оформление', 'Снег и гирлянда'),
+      hotkey, report),
+    el('div', { className: 'foot' }, link('https://cabinet.mywisp.uk', 'Личный кабинет'), support,
+      el('span', { textContent: 'версия ' + chrome.runtime.getManifest().version })));
+}
+
+// ---------- переходы ----------
+
+function go(next) {
+  view = next;
+  render();
+  if (view === 'add') { $('url').value = ''; $('url').focus(); }
+}
+
+function render() {
+  if (!state) return;
+  const empty = !state.subs.length;
+  if (empty) view = 'add';
+  for (const id of ['home', 'add', 'settings']) $(id).hidden = id !== view;
+  $('back').hidden = empty || view === 'home';
+  $('plus').hidden = $('gear').hidden = view !== 'home';
+  $('missing').hidden = !state.missing;
+  setText($('title'), view === 'settings' ? 'Настройки' : 'WISP VPN');
+  setText($('add-title'), empty ? 'Быстрый VPN.\nПрямо в браузере.' : 'Новая\nподписка');
+  document.body.classList.toggle('plain', !state.settings.decor);
+  decor(state.settings.decor);
+  if (view === 'home') renderHome();
+  if (view === 'settings') {
+    if (!controls.length) buildSettings();
+    for (const sync of controls) sync();
+  }
+}
+
+$('power').onclick = () => ask('toggle').then(pulse);
+$('gear').onclick = () => go('settings');
+$('plus').onclick = () => go('add');
+$('back').onclick = () => go('home');
+$('recheck').onclick = () => ask('recheck');
+$('paste').onclick = async () => {
+  const text = await navigator.clipboard.readText().catch(() => '');
+  if (!text.trim()) return toast('В буфере обмена пусто');
+  $('url').value = text.trim();
+  $('add-form').requestSubmit();
+};
+$('add-form').onsubmit = async (e) => {
+  e.preventDefault();
+  $('save').disabled = true;
+  setText($('save'), 'Загружаю серверы…');
+  const res = await ask('add', { url: $('url').value });
+  $('save').disabled = false;
+  setText($('save'), 'Добавить');
+  if (!res?.error) go('home');
+};
+
+chrome.runtime.onMessage.addListener((m) => {
+  if (m.event === 'state') { state = m.state; render(); }
+});
+
+// ---------- лес, гирлянда и снег, как на сайте ----------
+
+(function forest() {
+  const tree = (x, h, fill) => {
+    const w = h * 0.5, y = 46;
+    draw($('forest'), 'path', { d: `M${x} ${y - h}l${w * .3} ${h * .3}h-${w * .14}l${w * .32} ${h * .32}h-${w * .16}l${w * .36} ${h * .38}h-${w * 1.36}l${w * .36}-${h * .38}h-${w * .16}l${w * .32}-${h * .32}h-${w * .14}z`, fill });
+  };
+  for (let i = 0; i < 30; i++) tree(i * 13 + (i % 3) * 3, 16 + ((i * 7) % 11), '#231a42');
+  for (let i = 0; i < 16; i++) tree(i * 24 + 7, 20 + ((i * 11) % 17), '#2f2358');
+  draw($('forest'), 'path', { d: 'M0 39Q90 33 180 39T360 38V46H0Z', fill: '#3a2c66' });
+})();
+
+let frame = 0;
+function decor(on) {
+  $('garland').style.display = on ? '' : 'none';
+  $('snow').hidden = !on;
+  if (!on) { cancelAnimationFrame(frame); frame = 0; return; }
+  if (frame) return;
+  if (!$('garland').childNodes.length) {
+    const colors = ['#c083f9', '#faf5ff', '#fbbf6a', '#f472b6', '#a855f7'];
+    for (let s = 0; s < 3; s++) {
+      const x = 18 + s * 108;
+      draw($('garland'), 'path', { d: `M${x} 0 Q${x + 54} 22 ${x + 108} 0`, stroke: 'rgba(192,131,249,.55)', 'stroke-width': 1 });
+      for (let i = 1; i < 6; i++) {
+        const t = i / 6;
+        const bulb = draw($('garland'), 'ellipse', { cx: x + 108 * t, cy: 44 * t * (1 - t) + 4, rx: 2.6, ry: 3.8, fill: colors[(s * 5 + i) % 5], class: 'bulb' });
+        bulb.style.animationDelay = ((s * 5 + i) % 7) * -0.45 + 's';
+      }
+    }
+  }
+  const canvas = $('snow'), ctx = canvas.getContext('2d');
+  const scale = devicePixelRatio || 1;
+  canvas.width = 360 * scale; canvas.height = 600 * scale;
+  ctx.scale(scale, scale);
+  ctx.fillStyle = 'rgba(233,226,255,.55)';
+  const flakes = Array.from({ length: 46 }, () => ({ x: Math.random() * 360, y: Math.random() * 600, r: Math.random() * 1.5 + .4, v: Math.random() * 20 + 9 }));
+  let last = performance.now();
+  const step = (now) => {
+    const dt = Math.min(0.1, (now - last) / 1000); // скорость снега не зависит от частоты экрана
+    last = now;
+    ctx.clearRect(0, 0, 360, 600);
+    for (const f of flakes) {
+      f.y = (f.y + f.v * dt) % 600;
+      f.x = (f.x + Math.sin(f.y / 40) * 9 * dt + 360) % 360;
+      ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, 7); ctx.fill();
+    }
+    frame = calm ? 1 : requestAnimationFrame(step);
+  };
+  step(last);
+}
+
+(async () => {
+  // Файлы на диске новее загруженного расширения: перезапускаем его само.
+  const disk = await fetch('/manifest.json').then((r) => r.json());
+  if (disk.version !== chrome.runtime.getManifest().version) return chrome.runtime.reload();
+  await ask('open');
+  pulse();
+})();
