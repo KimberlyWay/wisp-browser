@@ -34,7 +34,10 @@ jobs:
           node pack/xray.js
           node pack/pack.js WISP-VPN.zip
           sha256sum WISP-VPN.zip | tee WISP-VPN.zip.sha256
-          unzip -t WISP-VPN.zip
+          powershell -NoProfile -Command 'Expand-Archive WISP-VPN.zip check'
+          check/WISP-VPN/app/bin/xray.exe version
+          check/WISP-VPN/app/node.exe --check check/WISP-VPN/app/helper.js
+          ls check/WISP-VPN check/WISP-VPN/app
 
       - name: Выпуск
         if: startsWith(github.ref, 'refs/tags/v')
