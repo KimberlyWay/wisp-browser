@@ -322,9 +322,12 @@ const loadArgs = (sub) => ({
   agent: /^[\x20-\x7e]{1,300}$/.test(sub.params?.['change-user-agent'] || '') ? sub.params['change-user-agent'] : undefined,
 });
 
-async function refresh(id) {
+const loads = {}; // обновления, которые уже идут: нажатие во время фонового дожидается его же
+const refresh = (id) => (loads[id] ||= reload(id).finally(() => { delete loads[id]; }));
+
+async function reload(id) {
   const sub = findSub(id);
-  if (!sub || state.loading[id]) return;
+  if (!sub) return;
   state.loading[id] = true;
   sub.tried = Date.now();
   tell();

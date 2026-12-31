@@ -79,10 +79,9 @@ main, section { position: relative; z-index: 1; flex: 1; min-height: 0; }
   margin: 13px 0 5px; font: 800 28px/1.14 'Twemoji Country Flags', Manrope, sans-serif; letter-spacing: -.025em; overflow-wrap: anywhere;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
 }
-#hint { min-height: 36px; font-size: 13px; line-height: 18px; color: var(--dim); }
+#hint { min-height: 44px; font-size: 13px; line-height: 18px; color: var(--dim); }
 .on #hint { min-height: 0; }
-#live { display: flex; gap: 14px; align-items: flex-start; height: 28px; margin-top: 8px; font-size: 12.5px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
-#hint:empty + #live { margin-top: 13px; }
+#live { display: flex; gap: 14px; align-items: center; height: 18px; margin-top: 8px; font-size: 12.5px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #live span { display: flex; align-items: center; gap: 4px; min-width: 78px; }
 #live i { font-style: normal; }
 #live svg { width: 12px; height: 12px; stroke-width: 3; color: var(--lilac); }

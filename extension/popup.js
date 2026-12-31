@@ -116,6 +116,18 @@ function clock(time) {
 
 // ---------- сервер в списке ----------
 
+// Подписка и пинг обновляются и сами, молча. Анимацию показываем, только если человек нажал кнопку.
+const asked = { load: {}, ping: {} }; // ping: true — все серверы, имя — один
+
+function measure(id, name) {
+  const now = state.pinging[id]; // true — меряются все, имя — один сервер
+  const quiet = now === true && asked.ping[id] !== true;
+  if (now && name && !quiet) return;
+  asked.ping[id] = name || true;
+  if (quiet) return render(); // уже меряется само: показываем ход
+  ask('ping', { sub: id, name });
+}
+
 function makeRow(id, name) {
   const target = { sub: id, name };
   const title = el('span', { className: 'title', textContent: name, title: name });
@@ -123,7 +135,7 @@ function makeRow(id, name) {
   const ms = el('button', { className: 'ms', type: 'button', title: 'Измерить этот сервер' });
   ms.onclick = (e) => {
     e.stopPropagation();
-    if (!state.pinging[id]) ask('ping', { sub: id, name });
+    measure(id, name);
   };
   const node = el('div', { className: 'server', tabIndex: 0 }, el('div', { className: 'name' }, title, caption), ms);
   node.onclick = () => { if (!same(target, state.connected)) ask('select', { target }); };
@@ -139,7 +151,7 @@ function makeRow(id, name) {
       const waits = !!state.pending[id]?.includes(name);
       const icons = state.settings.pingView === 'icon';
       const mark = `${value} ${value === undefined && waits} ${icons}`;
-      ms.classList.toggle('wait', waits);
+      ms.classList.toggle('wait', waits && [true, name].includes(asked.ping[id]));
       if (mark === shown) return;
       shown = mark;
       ms.classList.remove('good', 'mid', 'bad');
@@ -164,7 +176,9 @@ function hoursText(sub) {
 }
 
 async function update(id) {
+  asked.load[id] = true;
   const res = await ask('refresh', { sub: id });
+  asked.load[id] = false;
   if (!res?.error) toast('Подписка обновлена', true);
 }
 
@@ -192,7 +206,7 @@ function makeGroup(id) {
   const mark = svg('pin');
   mark.setAttribute('class', 'pinned');
   const when = el('small');
-  const ping = iconButton(gauge(), 'Пинг всех серверов', () => ask('ping', { sub: id }));
+  const ping = iconButton(gauge(), 'Пинг всех серверов', () => measure(id));
   const reload = iconButton(svg('refresh'), 'Обновить подписку', () => update(id));
   const dots = iconButton(svg('dots'), 'Ещё', () => openMenu(id));
   let sub = null;
@@ -214,6 +228,7 @@ function makeGroup(id) {
   const rows = new Map();
   let order = [];
   let bannerMark = '';
+  let measuring = false;
 
   function paintBanner() {
     const notice = noticeOf(sub);
@@ -241,10 +256,12 @@ function makeGroup(id) {
       fold.hidden = !canFold;
       node.classList.toggle('closed', canFold && !!sub.closed);
 
-      const all = state.pinging[id] === true;
+      if (measuring && !state.pinging[id]) asked.ping[id] = null;
+      measuring = !!state.pinging[id];
+      const all = state.pinging[id] === true && asked.ping[id] === true;
       working(ping, 'beat', all);
       ping.title = all ? 'Остановить пинг' : 'Пинг всех серверов';
-      working(reload, 'spin', !!state.loading[id]);
+      working(reload, 'spin', !!(state.loading[id] && asked.load[id]));
 
       const share = sub.total ? Math.min(1, sub.used / sub.total) : 0;
       fill.style.width = (sub.total ? Math.max(share * 100, 1.5) : 100) + '%';
@@ -317,7 +334,7 @@ function openMenu(id) {
     el('i', { className: 'grip' }),
     el('b', { textContent: sub.name }),
     item('refresh', 'Обновить подписку', then(() => update(id))),
-    item('gauge', state.pinging[id] ? 'Остановить пинг' : 'Пинг', then(() => ask('ping', { sub: id }))),
+    item('gauge', state.pinging[id] === true && asked.ping[id] === true ? 'Остановить пинг' : 'Пинг', then(() => measure(id))),
     item('edit', 'Переименовать', rename),
     item('copy', 'Скопировать ссылку', then(() => copy(sub.url, 'Ссылка скопирована'))),
     item('pin', pinned ? 'Открепить' : 'Закрепить', then(() => ask('pin', { sub: id, pinned: !pinned }))),
@@ -409,9 +426,9 @@ function renderHome() {
 
   const current = connecting || connected || state.selected;
   const twins = state.subs.filter((s) => s.servers.includes(current?.name)).length > 1;
-  const owner = twins ? state.subs.find((s) => s.id === current.sub)?.name || '' : '';
+  const owner = twins ? ` · ${state.subs.find((s) => s.id === current.sub)?.name}` : '';
   setHeading(current ? current.name : 'Выберите сервер');
-  setText($('hint'), lost ? 'Интернет в браузере закрыт, пробую снова' : ip?.lost ? 'Сервер не отвечает, выберите другой' : connected || connecting ? owner : 'Нажмите на снимок, чтобы включить VPN' + (owner && ' · ' + owner));
+  setText($('hint'), lost ? 'Интернет в браузере закрыт, пробую снова' : ip?.lost ? 'Сервер не отвечает, выберите другой' : (connecting ? 'Ещё пара секунд…' : connected ? 'Теперь вы под защитой WISP' : 'Нажмите на снимок, чтобы включить VPN') + owner);
   $('live').hidden = !connected;
 
   const subs = [...state.subs].sort((a, b) => isPinned(b) - isPinned(a));
