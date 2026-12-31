@@ -148,10 +148,27 @@ const Scene = (() => {
       html += `<path d="M${x0} 0Q${x0 + step / 2} ${sag * 2} ${x0 + step} 0" fill="none" stroke="#5a4a7c" stroke-width="1.3"/>`;
       for (let j = 0; j < per; j++, k++) {
         const t = (j + 0.5) / per, color = colors[k % 4];
-        html += `<g transform="translate(${x0 + step * t} ${4 * (1 - t) * t * sag}) rotate(${(0.5 - t) * -16}) scale(.74)"><g class="lit" style="animation-delay:${-((k * 5) % 7) * 0.6}s"><circle cy="9" r="9" fill="${color}" opacity=".16"/><path d="${bulb}" fill="${color}"/></g><path d="M-1.9 6.2C-2.5 7.6-2.2 9-1.3 10.3" fill="none" stroke="#fff" stroke-width=".9" stroke-linecap="round" opacity=".5"/><rect x="-2.4" y="-.6" width="4.8" height="4.6" rx="1.2" fill="#5a4a7c"/></g>`;
+        html += `<g transform="translate(${x0 + step * t} ${4 * (1 - t) * t * sag}) scale(.74)" class="bulb"><g style="rotate:${(0.5 - t) * -16}deg"><g class="lit" style="animation-delay:${-((k * 5) % 7) * 0.6}s"><circle cy="9" r="9" fill="${color}" opacity=".16"/><path d="${bulb}" fill="${color}"/></g><path d="M-1.9 6.2C-2.5 7.6-2.2 9-1.3 10.3" fill="none" stroke="#fff" stroke-width=".9" stroke-linecap="round" opacity=".5"/><rect x="-2.4" y="-.6" width="4.8" height="4.6" rx="1.2" fill="#5a4a7c"/></g><rect class="hit" x="-11" y="-3" width="22" height="26" fill="none"/></g>`;
       }
     }
     svg.innerHTML = html;
+
+    // Провели мышью: лампочка звенит и качается, соседние чуть-чуть. Мышь ловит неподвижная рамка .hit,
+    // поэтому качание не вызывает новых звонов. Окошко открылось под неподвижной мышью — тишина.
+    const bulbs = [...svg.querySelectorAll('.bulb')];
+    let mouse = null;
+    const swing = (bulb, a) => {
+      if (!bulb || still) return;
+      const lamp = bulb.firstChild, tilt = parseFloat(lamp.style.rotate);
+      lamp.animate([0, a, -0.66 * a, 0.36 * a, -0.15 * a, 0].map((d) => ({ rotate: tilt + d + 'deg' })), { duration: 1500, easing: 'ease-in-out' });
+    };
+    svg.addEventListener('pointerover', (e) => {
+      const i = bulbs.indexOf(e.target.parentNode);
+      if (i < 0 || e.buttons || !mouse || (e.clientX === mouse.x && e.clientY === mouse.y)) return;
+      swing(bulbs[i], 24); swing(bulbs[i - 1], 9); swing(bulbs[i + 1], 9);
+      Sound.play('bulb', { k: i, x: e.clientX });
+    });
+    addEventListener('pointermove', (e) => { mouse = { x: e.clientX, y: e.clientY }; }, { passive: true, capture: true });
   }
 
   // ---------- живой снимок ----------
@@ -162,7 +179,7 @@ const Scene = (() => {
   function photo(button) {
     const print = button.querySelector('.print'), BASE = -3, REACH = 120 * PHOTO;
     const S = { x: 0, y: 0, a: BASE }, V = { x: 0, y: 0, a: 0 };
-    let hold = null, pulled = false, last = 0, frame = 0;
+    let hold = null, pulled = false, last = 0, frame = 0, chord = 0, note = 0, rang = 0, freed = 0;
     const limit = (v, m) => clamp(v, -m, m);
     const put = () => { print.style.transform = `translate(${S.x.toFixed(1)}px,${S.y.toFixed(1)}px) rotate(${S.a.toFixed(2)}deg)`; };
 
@@ -177,12 +194,26 @@ const Scene = (() => {
       frame = rest ? 0 : requestAnimationFrame(loop);
     }
 
+    // Каждый рывок в новую сторону — следующая нота, отпустили — аккорд, как на сайте.
+    function ring(e) {
+      const at = { x: e.clientX, y: e.clientY }, far = (a, b) => Math.hypot(a.x - b.x, a.y - b.y), now = performance.now(), h = hold;
+      h.max = Math.max(h.max, far(at, h));
+      let len = far(at, h.from);
+      if (len >= h.len) { h.len = len; h.top = at; }
+      else if (far(at, h.top) > 14 * PHOTO) { h.from = h.top; h.top = at; h.len = len = far(at, h.from); h.rung = false; h.since = now; }
+      if (h.rung || len < 30 * PHOTO) return;
+      h.rung = true; rang = now;
+      Sound.play('tug', { c: chord, k: note++, x: at.x, v: clamp(len / PHOTO / Math.max(20, now - h.since) * 0.9, 0.6, 1) });
+    }
+
     button.addEventListener('pointerenter', () => button.classList.add('aim'));
     button.addEventListener('pointerleave', () => button.classList.remove('aim'));
     button.addEventListener('pointerdown', (e) => {
       if (e.button) return;
       cancelAnimationFrame(frame); frame = 0;
-      hold = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), snow: true };
+      hold = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), snow: true, max: 0, len: 0, rung: false, since: performance.now() };
+      hold.from = hold.top = { x: e.clientX, y: e.clientY };
+      if (hold.t - rang > 1200) note = 0;
       pulled = false;
       Object.assign(V, { x: 0, y: 0, a: 0 });
       button.setPointerCapture(e.pointerId);
@@ -193,6 +224,7 @@ const Scene = (() => {
       const dx = e.clientX - hold.x, dy = e.clientY - hold.y, d = Math.hypot(dx, dy) || 1;
       if (d > 5) pulled = true;
       if (!pulled) return;
+      ring(e);
       if (hold.snow && d > 45 * PHOTO) { hold.snow = false; shed(print); }
       // чем дальше тянешь, тем сильнее держит лента
       const far = REACH * (1 - Math.exp(-d / (REACH * 1.1))), rx = dx / d * far, ry = dy / d * far, now = performance.now(), k = 16 / Math.max(1, now - hold.t);
@@ -203,6 +235,12 @@ const Scene = (() => {
     });
     const drop = (e) => {
       if (e.pointerId !== hold?.id) return;
+      const far = hold.max / PHOTO, now = performance.now();
+      if (far > 25) {
+        const soon = now - freed < 700;
+        Sound.play('loose', { c: chord++, n: soon || far <= 70 ? 3 : 4, v: soon ? 0.8 : 1, x: e.clientX });
+        freed = now; note = 0;
+      } else if (pulled) Sound.play('tap', { c: chord, x: e.clientX });
       hold = null;
       setTimeout(() => { pulled = false; }, 60); // нажатие приходит сразу после отпускания, дальше снимок снова кнопка
       V.x = limit(V.x, 9 * PHOTO); V.y = limit(V.y, 9 * PHOTO); V.a = limit(V.a, 6);
@@ -216,6 +254,7 @@ const Scene = (() => {
     button.addEventListener('click', (e) => {
       if (pulled) { pulled = false; e.stopImmediatePropagation(); return; }
       button.classList.remove('aim');
+      Sound.play('tap', { c: chord });
     }, true);
   }
 
@@ -240,6 +279,7 @@ const Scene = (() => {
     const c = print.querySelector(':scope > .snowcap');
     if (!c?.offsetWidth || c.dataset.off || still) return;
     c.dataset.off = 1;
+    Sound.play('snow');
     const calm = () => c.getAnimations().forEach((a) => a.cancel());
     calm();
     c.animate([{ transform: 'none', opacity: 1 }, { transform: 'scaleY(.1) translateY(8px)', opacity: 0 }], { duration: 380, easing: 'ease-in', fill: 'forwards' });

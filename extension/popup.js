@@ -64,6 +64,7 @@ function working(button, name, active) {
 const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
 
 function toast(text, good) {
+  if (!good) Sound.play('nope');
   $('toast').textContent = text;
   $('toast').className = good ? 'show good' : 'show';
   clearTimeout(toast.timer);
@@ -306,6 +307,7 @@ function makeGroup(id) {
 function closeMenu() {
   const { hidden } = $('sheet');
   if (hidden || $('sheet').className) return;
+  Sound.play('shut');
   $('sheet').className = 'leaving';
   setTimeout(() => { $('sheet').hidden = true; $('sheet').className = ''; }, 180);
 }
@@ -420,7 +422,8 @@ function renderHome() {
   classList.toggle('lost', lost);
   const mode = connecting ? 'busy' : lost ? 'lost' : connected ? 'on' : 'off';
   if (shown && shown !== mode) $('now').animate([{ opacity: 0 }, { opacity: 1 }], { duration: calm ? 0 : 450, easing: 'ease-out' });
-  if (mode === 'on' && ['busy', 'off'].includes(shown)) Scene.burst($('power'));
+  if (mode === 'on' && ['busy', 'off'].includes(shown)) { Scene.burst($('power')); Sound.play('chime'); }
+  else if (shown && shown !== mode && mode !== 'busy') Sound.play({ on: 'on', off: 'off', lost: 'nope' }[mode]);
   shown = mode;
   setText($('status').lastChild, connecting ? 'Подключаюсь' : lost ? 'Нет связи' : connected ? 'Подключено' : 'Отключено');
   const act = connecting ? 'Отменить' : connected || lost ? 'Отключить' : 'Подключить';
@@ -487,16 +490,27 @@ function row(title, note, control, tag = 'label') {
 
 function toggleRow(key, title, note) {
   const box = el('input', { type: 'checkbox', className: 'switch' });
-  box.onchange = () => ask('set', { key, value: box.checked });
+  box.onchange = () => { Sound.play(box.checked ? 'up' : 'down'); ask('set', { key, value: box.checked }); };
   controls.push(() => { box.checked = state.settings[key]; });
   return row(title, note, box);
 }
 
 function selectRow(key, title, note, options) {
   const box = el('select', {}, ...options.map(([value, text]) => el('option', { value, textContent: text })));
-  box.onchange = () => ask('set', { key, value: box.value });
+  box.onchange = () => { Sound.play('tab', { k: box.selectedIndex }); ask('set', { key, value: box.value }); };
   controls.push(() => { box.value = String(state.settings[key]); });
   return row(title, note, box);
+}
+
+// Звуки живут в самом окошке, поэтому и настройка хранится в нём.
+function soundRows() {
+  const box = el('input', { type: 'checkbox', className: 'switch', checked: Sound.on });
+  const range = el('input', { type: 'range', min: 0, max: 100, value: Sound.volume });
+  const volume = row('Громкость', '', range);
+  volume.hidden = !Sound.on;
+  box.onchange = () => { Sound.turn(box.checked); volume.hidden = !box.checked; };
+  range.oninput = () => Sound.level(Number(range.value));
+  return [row('Звуки', 'Как на сайте mywisp.uk', box), volume];
 }
 
 function subRow(sub) {
@@ -602,6 +616,7 @@ function buildSettings() {
     el('div', { className: 'card rows' },
       toggleRow('autoStart', 'Включать вместе с браузером', 'Если VPN был включён перед закрытием'),
       toggleRow('decor', 'Новогоднее оформление', 'Снег и гирлянда'),
+      ...soundRows(),
       toggleRow('selfUpdate', 'Обновлять WISP VPN само', 'Новые версии ставятся, пока VPN выключен'),
       hotkey, report, version),
     el('div', { className: 'foot' }, link('https://cabinet.mywisp.uk', 'Личный кабинет'), support));
@@ -691,6 +706,17 @@ chrome.runtime.onMessage.addListener((m) => {
 addEventListener('keydown', (e) => { if (e.key === 'Tab' || (/^Arrow/.test(e.key) && e.target.closest?.('#sheet'))) document.body.classList.add('keys'); }, true);
 addEventListener('pointerdown', () => document.body.classList.remove('keys'), true);
 
+// ---------- звуки ----------
+
+document.addEventListener('click', (e) => {
+  const at = (query) => e.target.closest(query);
+  if (at('#power, .shade')) return; // у снимка свои звуки
+  if (at('.fold')) return Sound.play(at('.group').classList.contains('closed') ? 'up' : 'down');
+  if (at('[title="Ещё"], [title="О подписке"]')) return Sound.play('open');
+  if (at('a, button')) return Sound.play('click');
+  const server = at('.server');
+  if (server) Sound.play('tab', { k: [...server.parentNode.children].indexOf(server), x: e.clientX });
+}, true);
 // ---------- украшения ----------
 
 let decorated = null;
