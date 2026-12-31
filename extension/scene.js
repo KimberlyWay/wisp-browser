@@ -219,6 +219,22 @@ const Scene = (() => {
     }, true);
   }
 
+  // Подключились: от огонька расходится розово-фиолетовая волна. Сам снимок неподвижен.
+  let wave = 0;
+  function burst(button) {
+    if (still) return;
+    cancelAnimationFrame(wave);
+    const t0 = performance.now(), W = 3.4;
+    const step = (now) => {
+      const s = Math.max(0, now - t0) / 1000, fade = Math.exp(-W * s);
+      const done = s > 2.6;
+      button.style.setProperty('--light', done ? 0 : (1 - (1 + W * s) * fade).toFixed(3));
+      button.style.setProperty('--rim', done ? 0 : Math.min(1, W * W * s * fade * 1.15).toFixed(3));
+      if (!done) wave = requestAnimationFrame(step);
+    };
+    wave = requestAnimationFrame(step);
+  }
+
   // потянули сильнее: снег со снимка осыпается, потом его наметает снова
   function shed(print) {
     const c = print.querySelector(':scope > .snowcap');
@@ -276,5 +292,5 @@ const Scene = (() => {
     step(last);
   }
 
-  return { forest, cap, garland, photo, snow, PHOTO };
+  return { forest, cap, garland, photo, burst, snow, PHOTO };
 })();

@@ -164,8 +164,13 @@ function makeRow(id, name) {
 
 // ---------- подписка ----------
 
-// Закрепление: своё решение важнее присланного провайдером.
-const isPinned = (sub) => sub.pinned ?? yes(sub.params?.['subscription-pin']);
+// Подписки WISP узнаём по адресу, а на запасном адресе — по ссылкам на кабинет.
+const isOurs = (sub) => [sub.url, sub.params?.['sub-info-button-link'], sub.params?.['profile-web-page-url']].some((link) => {
+  try { return /(^|\.)mywisp\.uk$/.test(new URL(link).hostname); } catch { return false; }
+});
+
+// Закрепление: своё решение человека важнее всего. Подписки WISP закреплены сразу, остальные — если просит провайдер.
+const isPinned = (sub) => sub.pinned ?? (isOurs(sub) || yes(sub.params?.['subscription-pin']));
 
 function hoursText(sub) {
   const { update: mode } = state.settings;
@@ -415,6 +420,7 @@ function renderHome() {
   classList.toggle('lost', lost);
   const mode = connecting ? 'busy' : lost ? 'lost' : connected ? 'on' : 'off';
   if (shown && shown !== mode) $('now').animate([{ opacity: 0 }, { opacity: 1 }], { duration: calm ? 0 : 450, easing: 'ease-out' });
+  if (mode === 'on' && ['busy', 'off'].includes(shown)) Scene.burst($('power'));
   shown = mode;
   setText($('status').lastChild, connecting ? 'Подключаюсь' : lost ? 'Нет связи' : connected ? 'Подключено' : 'Отключено');
   const act = connecting ? 'Отменить' : connected || lost ? 'Отключить' : 'Подключить';
@@ -681,6 +687,9 @@ saveText();
 chrome.runtime.onMessage.addListener((m) => {
   if (m.event === 'state') { state = m.state; render(); }
 });
+
+addEventListener('keydown', (e) => { if (e.key === 'Tab' || (/^Arrow/.test(e.key) && e.target.closest?.('#sheet'))) document.body.classList.add('keys'); }, true);
+addEventListener('pointerdown', () => document.body.classList.remove('keys'), true);
 
 // ---------- украшения ----------
 
