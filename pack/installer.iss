@@ -110,12 +110,12 @@ type
 var
   State: TState;
   Logo, Button: TBitmapImage;
-  Title, Text, Note, Action: TLabel;
+  Title, Text, Hint, Note, Action: TLabel;
   Steps: array of TControl;
   Page, Folder: TNewEdit;
   More: TNewButton;
   Track, Fill: TPanel;
-  Broken: Boolean;
+  Broken, InBrowser: Boolean;
 
 function AddFontResourceEx(Name: String; Flags, Reserved: Cardinal): Integer;
   external 'AddFontResourceExW@gdi32.dll stdcall setuponly';
@@ -192,6 +192,9 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
+  // Помощника запускает только расширение. Работает — значит, оно точно есть в браузере.
+  // Не работает — неизвестно: VPN выключен, браузер закрыт или расширение убрали.
+  InBrowser := Running(False) > 0;
   if not (Changed('node.exe', '{#GetSHA256OfFile(Node)}') or Changed('bin\xray.exe', '{#GetSHA256OfFile(Root + "bin\xray.exe")}')) then Exit;
   while not StopHelper do
     if SuppressibleMsgBox('VPN ещё работает. Закройте браузер и нажмите «Повтор».', mbError, MB_RETRYCANCEL, IDCANCEL) = IDCANCEL then begin
@@ -302,6 +305,7 @@ begin
   Text.Caption := Body;
   Text.Visible := not WithSteps;
   Note.Visible := WithSteps;
+  Hint.Visible := False;
   More.Visible := False;
   for I := 0 to GetArrayLength(Steps) - 1 do Steps[I].Visible := WithSteps;
 end;
@@ -349,6 +353,14 @@ begin
   Show('Осталось добавить в браузер', '', False, True);
 end;
 
+// Файлы обновились, но расширение могли убрать из браузера: шаги показываем сразу.
+procedure ShowCheck;
+begin
+  if State = sUpdate then Show('Обновлено', '', False, True) else Show('Файлы на месте', '', False, True);
+  Title.Top := ScaleY(14);
+  Hint.Visible := True;
+end;
+
 procedure InitializeWizard;
 var
   Before: AnsiString;
@@ -376,6 +388,9 @@ begin
   Title.Font.Name := 'WISP Title';
   Text := AddLabel(70, 206, 420, 90, 11, Paper, '');
   Text.Alignment := taCenter;
+
+  Hint := AddLabel(20, 46, 520, 20, 9, Lilac, 'WISP VPN уже есть в браузере? Просто откройте его окошко. Если нет, добавьте:');
+  Hint.Alignment := taCenter;
 
   AddNumbered(74, 20, 1, 'Откройте новую вкладку и вставьте в адресную строку:');
   Page := AddCopy(98, 1, 'chrome://extensions');
@@ -438,6 +453,8 @@ begin
         Show('Файлы не запускаются', 'Скорее всего, помешал антивирус. Верните из карантина xray.exe и node.exe, добавьте в исключения папку' + #13#10 + ExpandConstant('{app}') + #13#10 + 'и запустите установку ещё раз.', True, False)
       else if State = sNew then
         ShowSteps(nil)
+      else if not InBrowser then
+        ShowCheck
       else begin
         if State = sUpdate then
           Show('Обновлено', 'Откройте окошко WISP VPN в браузере: оно закроется и обновит расширение. Потом откройте его ещё раз.', True, False)
