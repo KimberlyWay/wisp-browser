@@ -95,14 +95,14 @@ const Scene = (() => {
 
   // Попиксельно: снег лежит по скруглённому краю, сверху свет, снизу холодная тень, мелкое зерно.
   function cap(host, o) {
-    const w = host.offsetWidth;
+    const k = o.k || 1, w = Math.round(host.offsetWidth / k); // k: рисуем как на сайте и уменьшаем
     let cv = host.querySelector(':scope > .snowcap');
     if (!w || cv?.dataset.w === String(w)) return;
     cv?.remove();
     const S = Math.max(2, DPR), up = o.t + 5, dn = o.rad + o.drip + 8, cw = Math.round(w * S), ch = Math.round((up + dn) * S);
     cv = document.createElement('canvas');
     cv.className = 'snowcap'; cv.dataset.w = w; cv.width = cw; cv.height = ch;
-    cv.style.cssText = `width:${w}px;height:${up + dn}px;left:${-host.clientLeft}px;top:${-up - host.clientTop + o.y}px`;
+    cv.style.cssText = `width:${host.offsetWidth}px;height:${(up + dn) * k}px;left:${-host.clientLeft}px;top:${(o.y - up) * k - host.clientTop}px;transform-origin:50% ${up * k}px`;
     const c = cv.getContext('2d'), n1 = noise(o.seed), n2 = noise(o.seed + 7), n3 = noise(o.seed + 19), T = [], B = [];
     for (let x = 0; x < cw; x++) {
       const X = x / S, q = Math.min(X, w - X), e = q - o.in0;
@@ -156,90 +156,89 @@ const Scene = (() => {
 
   // ---------- живой снимок ----------
 
-  // Физика та же, что на сайте: лента пружинит, снимок можно потянуть. Свет догоняет цель плавно,
-  // поэтому смена состояния в любой момент не даёт рывка.
+  // Физика один в один с mywisp.uk, расстояния уменьшены вместе со снимком. Сам по себе он не двигается:
+  // только тянется за курсором, а отпущенный возвращается на место.
+  const PHOTO = 134 / 246;
   function photo(button) {
-    const print = button.querySelector('.print'), tape = button.querySelector('.tape');
-    const BASE = -3, TAPE = 25; // наклон в покое и длина ленты
+    const print = button.querySelector('.print'), BASE = -3, REACH = 120 * PHOTO;
     const S = { x: 0, y: 0, a: BASE }, V = { x: 0, y: 0, a: 0 };
-    let mode = '', light = 0, speed = 0, pushed = -1e9, aimed = false, hold = null, pulled = false, seen = '', last = 0;
-
-    const goal = (t) => ({ on: 1, busy: 0.33 + 0.07 * Math.sin(t / 295) }[mode] ?? (aimed && mode === 'off' ? 0.13 : 0));
+    let hold = null, pulled = false, last = 0, frame = 0;
     const limit = (v, m) => clamp(v, -m, m);
-
-    function put() {
-      print.style.transform = `translate(${S.x.toFixed(2)}px,${S.y.toFixed(2)}px) rotate(${S.a.toFixed(3)}deg)`;
-      // верхний край ленты остаётся на стене, нижний уходит за снимком
-      tape.style.transform = `rotate(-4deg) matrix(1,0,${(S.x / TAPE).toFixed(3)},${Math.max(0.4, 1 + S.y / TAPE).toFixed(3)},0,0)`;
-      const now = light.toFixed(3) + ' ' + clamp(speed * 1.15, 0, 1).toFixed(3);
-      if (now === seen) return;
-      seen = now;
-      const [a, b] = now.split(' ');
-      button.style.setProperty('--light', a);
-      button.style.setProperty('--rim', b);
-    }
+    const put = () => { print.style.transform = `translate(${S.x.toFixed(1)}px,${S.y.toFixed(1)}px) rotate(${S.a.toFixed(2)}deg)`; };
 
     function loop(t) {
-      requestAnimationFrame(loop);
-      if (t - last < 6.5) return;
-      const ms = clamp(t - last, 0, 32), k = ms / 16, s = ms / 1000;
+      const k = clamp(t - last, 0, 32) / 16;
       last = t;
-      if (!hold) {
-        // в момент подключения снимок один раз мягко клонится вправо и возвращается
-        const p = clamp((t - pushed) / 1500, 0, 1), lean = 6 * Math.sin(Math.PI * p) ** 2;
-        const rest = BASE + Math.sin(t / 2600) * 0.5 + lean;
-        V.x += (-0.05 * S.x - 0.19 * V.x) * k; V.y += (-0.05 * S.y - 0.19 * V.y) * k; V.a += (-0.045 * (S.a - rest) - 0.19 * V.a) * k;
-        S.x += V.x * k; S.y += V.y * k; S.a += V.a * k;
-      }
-      const w = mode === 'on' ? 3.4 : 5;
-      speed += (w * w * (goal(t) - light) - 2 * w * speed) * s;
-      light = clamp(light + speed * s, 0, 1);
+      V.x += (-0.05 * S.x - 0.19 * V.x) * k; V.y += (-0.05 * S.y - 0.19 * V.y) * k; V.a += (-0.045 * (S.a - BASE) - 0.19 * V.a) * k;
+      S.x += V.x * k; S.y += V.y * k; S.a += V.a * k;
+      const rest = Math.abs(S.x) + Math.abs(S.y) + Math.abs(S.a - BASE) < 0.03 && Math.abs(V.x) + Math.abs(V.y) + Math.abs(V.a) < 0.03;
+      if (rest) Object.assign(S, { x: 0, y: 0, a: BASE });
       put();
+      frame = rest ? 0 : requestAnimationFrame(loop);
     }
 
-    button.addEventListener('pointerenter', () => { aimed = true; button.classList.add('aim'); });
-    button.addEventListener('pointerleave', () => { aimed = false; button.classList.remove('aim'); });
+    button.addEventListener('pointerenter', () => button.classList.add('aim'));
+    button.addEventListener('pointerleave', () => button.classList.remove('aim'));
     button.addEventListener('pointerdown', (e) => {
-      if (e.button || still) return;
-      hold = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now() };
+      if (e.button) return;
+      cancelAnimationFrame(frame); frame = 0;
+      hold = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), snow: true };
       pulled = false;
+      Object.assign(V, { x: 0, y: 0, a: 0 });
       button.setPointerCapture(e.pointerId);
     });
     button.addEventListener('pointermove', (e) => {
       if (e.pointerId !== hold?.id) return;
+      if (!e.buttons) return drop(e); // кнопку отпустили за краем окошка
       const dx = e.clientX - hold.x, dy = e.clientY - hold.y, d = Math.hypot(dx, dy) || 1;
       if (d > 5) pulled = true;
       if (!pulled) return;
+      if (hold.snow && d > 45 * PHOTO) { hold.snow = false; shed(print); }
       // чем дальше тянешь, тем сильнее держит лента
-      const far = 120 * (1 - Math.exp(-d / 132)), rx = dx / d * far, ry = dy / d * far, now = performance.now(), k = 16 / Math.max(1, now - hold.t);
-      const next = { x: rx * 0.55, y: ry * 0.55, a: BASE - Math.atan2(rx, 150) * 66 };
+      const far = REACH * (1 - Math.exp(-d / (REACH * 1.1))), rx = dx / d * far, ry = dy / d * far, now = performance.now(), k = 16 / Math.max(1, now - hold.t);
+      const next = { x: rx * 0.55, y: ry * 0.55, a: BASE - Math.atan2(rx, print.offsetHeight * 0.9) * 180 / Math.PI * 1.15 };
       for (const i of ['x', 'y', 'a']) { V[i] = (next[i] - S[i]) * k; S[i] = next[i]; }
       hold.t = now;
+      put();
     });
     const drop = (e) => {
       if (e.pointerId !== hold?.id) return;
       hold = null;
       setTimeout(() => { pulled = false; }, 60); // нажатие приходит сразу после отпускания, дальше снимок снова кнопка
-      V.x = limit(V.x, 9); V.y = limit(V.y, 9); V.a = limit(V.a, 6);
+      V.x = limit(V.x, 9 * PHOTO); V.y = limit(V.y, 9 * PHOTO); V.a = limit(V.a, 6);
+      last = performance.now();
+      frame = requestAnimationFrame(loop);
     };
     button.addEventListener('pointerup', drop);
     button.addEventListener('pointercancel', drop);
+    button.addEventListener('lostpointercapture', drop);
     // потянули за снимок: это не нажатие
     button.addEventListener('click', (e) => {
       if (pulled) { pulled = false; e.stopImmediatePropagation(); return; }
       button.classList.remove('aim');
     }, true);
+  }
 
-    if (!still) requestAnimationFrame((t) => { last = t; loop(t); });
-
-    return (next) => {
-      if (next === mode) return false;
-      const first = !mode;
-      mode = next;
-      if (first || still) { light = mode === 'on' ? 1 : mode === 'busy' ? 0.33 : 0; speed = 0; put(); }
-      else if (mode === 'busy') pushed = performance.now();
-      return !first;
-    };
+  // потянули сильнее: снег со снимка осыпается, потом его наметает снова
+  function shed(print) {
+    const c = print.querySelector(':scope > .snowcap');
+    if (!c?.offsetWidth || c.dataset.off || still) return;
+    c.dataset.off = 1;
+    const calm = () => c.getAnimations().forEach((a) => a.cancel());
+    calm();
+    c.animate([{ transform: 'none', opacity: 1 }, { transform: 'scaleY(.1) translateY(8px)', opacity: 0 }], { duration: 380, easing: 'ease-in', fill: 'forwards' });
+    for (let i = 0; i < 26; i++) {
+      const b = document.createElement('i'), z = (2 + Math.random() * 5) * PHOTO;
+      b.className = 'crumb';
+      b.style.cssText = `left:${Math.random() * print.offsetWidth}px;top:${(Math.random() * 8 - 8) * PHOTO}px;width:${z}px;height:${z}px`;
+      print.append(b);
+      b.animate([{ transform: 'none', opacity: 0.95 }, { transform: `translate(${(Math.random() * 50 - 25) * PHOTO}px,${(90 + Math.random() * 190) * PHOTO}px)`, opacity: 0 }], { duration: 800 + Math.random() * 800, delay: Math.random() * 180, easing: 'cubic-bezier(.45,.05,.8,.6)', fill: 'both' }).onfinish = () => b.remove();
+    }
+    setTimeout(() => {
+      calm();
+      c.animate([{ transform: 'scaleY(0)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 3600, easing: 'ease-out' });
+      setTimeout(() => { delete c.dataset.off; }, 1500); // намело половину — можно стряхивать снова
+    }, 1800);
   }
 
   // ---------- снег ----------
@@ -277,5 +276,5 @@ const Scene = (() => {
     step(last);
   }
 
-  return { forest, cap, garland, photo, snow };
+  return { forest, cap, garland, photo, snow, PHOTO };
 })();

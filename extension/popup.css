@@ -81,40 +81,37 @@ main, section { position: relative; z-index: 1; flex: 1; min-height: 0; }
 }
 #hint { min-height: 36px; font-size: 13px; line-height: 18px; color: var(--dim); }
 .on #hint { min-height: 0; }
-#live { display: flex; gap: 14px; margin-top: 8px; font-size: 12.5px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#live { display: flex; gap: 14px; align-items: flex-start; height: 28px; margin-top: 8px; font-size: 12.5px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#hint:empty + #live { margin-top: 13px; }
 #live span { display: flex; align-items: center; gap: 4px; min-width: 78px; }
 #live i { font-style: normal; }
 #live svg { width: 12px; height: 12px; stroke-width: 3; color: var(--lilac); }
 
-/* Лента приклеена к стене и не двигается, снимок висит на ней: наклон, сдвиг и свет считает Scene.photo. */
-.photo { position: relative; display: block; width: 134px; border-radius: 3px; cursor: grab; touch-action: none; user-select: none; --light: 0; --rim: 0; }
+/* Снимок один в один с mywisp.uk, только меньше: 134 px вместо 246. Лента приклеена к нему и ходит вместе с ним. */
+.photo { display: block; width: 134px; border-radius: 3px; cursor: grab; touch-action: none; user-select: none; }
 .photo:active { cursor: grabbing; }
 .photo:focus-visible { outline-offset: 7px; }
-.print { position: relative; display: block; padding: 8px 8px 0; border-radius: 3px; background: var(--paper); transform: rotate(-3deg); transform-origin: 50% 4px; box-shadow: 0 16px 38px rgba(0, 0, 0, .55); will-change: transform; }
-.halo { position: absolute; inset: -58px; border-radius: 50%; pointer-events: none; opacity: var(--light); background: radial-gradient(closest-side, rgba(var(--purple), .5), rgba(var(--purple), .16) 60%, transparent); }
-.tape {
-  position: absolute; left: 50%; top: -13px; width: 54px; height: 25px; margin-left: -27px; pointer-events: none; transform-origin: 0 0;
-  background: linear-gradient(90deg, transparent 3px, rgba(255, 255, 255, .16) 4px, transparent 8px calc(100% - 8px), rgba(255, 255, 255, .16) calc(100% - 4px), transparent calc(100% - 3px)), linear-gradient(180deg, rgba(240, 220, 176, .62), rgba(222, 198, 148, .5) 52%, rgba(236, 214, 168, .58));
-  clip-path: polygon(0 4%, 3% 16%, 0 28%, 3% 40%, 0 52%, 3% 64%, 0 76%, 3% 88%, 0 100%, 100% 100%, 97% 88%, 100% 76%, 97% 64%, 100% 52%, 97% 40%, 100% 28%, 97% 16%, 100% 4%);
-}
+.print { position: relative; display: block; padding: 6px 6px 0; border-radius: 2px; background: var(--paper); transform: rotate(-3deg); transform-origin: 50% -3px; box-shadow: 0 16px 38px rgba(0, 0, 0, .65), 0 0 16px rgba(var(--purple), .1); will-change: transform; }
+.print::before { content: ""; position: absolute; left: 50%; top: -8px; width: 52px; height: 15px; transform: translateX(-50%) rotate(-3deg); background: rgba(224, 200, 150, .55); box-shadow: 0 1px 1px rgba(0, 0, 0, .25); }
+.crumb { position: absolute; z-index: 3; border-radius: 50%; background: #ece4fb; pointer-events: none; }
 .snowcap { position: absolute; z-index: 2; pointer-events: none; }
 .plain .snowcap { display: none; }
 
-/* Свет расходится от огонька: под ним спящий тёмный снимок, внутри круга живой цветной. */
 .shot { position: relative; display: block; aspect-ratio: 1; overflow: hidden; background: #0b0b10; }
 .shot svg { position: absolute; inset: 0; width: 100%; height: 100%; stroke: none; }
-.asleep { filter: grayscale(.9) brightness(.5); transition: filter .8s; }
-.lost .asleep { filter: grayscale(.8) brightness(.55) sepia(.5) hue-rotate(-60deg) saturate(2); }
-.awake { --edge: calc(var(--light) * 138px); mask-image: radial-gradient(circle at 52% 61%, #000 calc(var(--edge) - 38px), transparent var(--edge)); }
-.wave { --edge: calc(var(--light) * 138px); position: absolute; inset: 0; pointer-events: none; mix-blend-mode: screen; opacity: var(--rim); background: radial-gradient(circle at 52% 61%, transparent calc(var(--edge) - 58px), rgba(255, 170, 225, .14) calc(var(--edge) - 38px), rgba(196, 132, 255, .5) calc(var(--edge) - 20px), rgba(var(--purple), .16) calc(var(--edge) - 4px), transparent calc(var(--edge) + 14px)); }
-.flame { position: absolute; inset: 0; pointer-events: none; mix-blend-mode: screen; opacity: calc(var(--light) * 2.6); }
+.shot::after { content: ""; position: absolute; inset: 0; pointer-events: none; mix-blend-mode: screen; background: radial-gradient(circle at 50% 54%, rgba(255, 130, 200, .15), rgba(var(--purple), .1) 34%, transparent 62%); animation: glow 4.5s ease-in-out infinite; }
+.flame { position: absolute; inset: 0; pointer-events: none; mix-blend-mode: screen; background: #0b0b10; }
 .flame i { position: absolute; display: block; border-radius: 50%; }
-.flame i:nth-child(1) { left: 39.2%; top: 48%; width: 26%; height: 26%; background: radial-gradient(circle, rgba(255, 176, 70, .55), rgba(255, 120, 40, .22) 45%, transparent 70%); animation: glow 2.6s ease-in-out infinite; }
-.flame i:nth-child(2) { left: 48.2%; top: 57.5%; width: 8%; height: 8%; background: radial-gradient(circle, #fff6d6, rgba(255, 214, 120, .9) 38%, rgba(255, 150, 50, 0) 72%); animation: glow 1.7s ease-in-out infinite; }
-.flame i:nth-child(n + 3) { left: 52%; top: 57%; width: 2px; height: 2px; opacity: 0; background: #ffd58a; box-shadow: 0 0 6px 2px rgba(255, 170, 70, .85); animation: ember 3.4s ease-out infinite; }
-.flame i:nth-child(4) { --dx: -10px; animation-delay: .9s; }
-.flame i:nth-child(5) { --dx: 14px; animation-delay: 1.8s; background: #ffb4d8; box-shadow: 0 0 6px 2px rgba(255, 120, 190, .8); }
-.flame i:nth-child(6) { --dx: -5px; animation-delay: 2.6s; }
+.flame i:nth-child(1) { left: 39.2%; top: 48%; width: 26%; height: 26%; background: radial-gradient(circle, rgba(255, 176, 70, .55), rgba(255, 120, 40, .22) 45%, transparent 70%); animation: fire 2.6s ease-in-out infinite; }
+.flame i:nth-child(2) { left: 48.2%; top: 57.5%; width: 8%; height: 8%; background: radial-gradient(circle, #fff6d6, rgba(255, 214, 120, .9) 38%, rgba(255, 150, 50, 0) 72%); animation: core 1.7s ease-in-out infinite; }
+.flame i:nth-child(3) { left: 49.5%; top: 52.5%; width: 5.4%; height: 9%; border-radius: 50% / 62% 62% 38% 38%; background: linear-gradient(to top, rgba(255, 236, 170, .85), rgba(255, 160, 60, .55) 55%, rgba(255, 110, 40, 0)); filter: blur(.4px); transform-origin: 50% 100%; animation: tip 1.3s ease-in-out infinite; }
+.flame i:nth-child(n + 4) { left: 52.4%; top: 57%; width: 2px; height: 2px; opacity: 0; background: #ffd58a; box-shadow: 0 0 3px 1px rgba(255, 170, 70, .85); animation: ember 3.4s ease-out infinite; }
+.flame i:nth-child(4) { --dx: 4px; }
+.flame i:nth-child(5) { --dx: -5px; left: 51.4%; width: 1.5px; height: 1.5px; animation-delay: .7s; animation-duration: 3.9s; }
+.flame i:nth-child(6) { --dx: 8px; left: 53.4%; animation-delay: 1.5s; animation-duration: 3.1s; }
+.flame i:nth-child(7) { --dx: -3px; left: 52%; width: 1.4px; height: 1.4px; animation-delay: 2.2s; animation-duration: 4.2s; }
+.flame i:nth-child(8) { --dx: 2px; left: 52.9%; animation-delay: 2.9s; animation-duration: 3.6s; }
+.flame i:is(:nth-child(6), :nth-child(8)) { background: #ffb4d8; box-shadow: 0 0 3px 1px rgba(255, 120, 190, .8); }
 .petal { opacity: 0; mix-blend-mode: screen; animation: petal 3s ease-in-out infinite; }
 .petal:nth-of-type(3) { animation-delay: .45s; }
 .petal:nth-of-type(4) { animation-delay: .9s; }
@@ -124,16 +121,18 @@ main, section { position: relative; z-index: 1; flex: 1; min-height: 0; }
 .eyes { opacity: 0; animation: lids 4.6s linear infinite; }
 .star { opacity: 0; transform-box: fill-box; transform-origin: center; animation: star 3.2s ease-in-out infinite; }
 @keyframes glow { 50% { opacity: .55; } }
+@keyframes fire { 0%, 100% { opacity: .75; transform: scale(1); } 18% { opacity: 1; transform: scale(1.14); } 34% { opacity: .62; transform: scale(.92); } 52% { opacity: .95; transform: scale(1.08); } 70% { opacity: .7; transform: scale(.96); } 85% { opacity: 1; transform: scale(1.12); } }
+@keyframes core { 0%, 100% { opacity: .9; transform: scale(1); } 15% { opacity: .6; transform: scale(.82); } 30% { opacity: 1; transform: scale(1.15); } 55% { opacity: .7; transform: scale(.9); } 75% { opacity: 1; transform: scale(1.1); } }
+@keyframes tip { 0%, 100% { transform: none; } 20% { transform: scaleY(1.22) skewX(5deg); } 40% { transform: scaleY(.88) skewX(-4deg); } 60% { transform: scaleY(1.16) skewX(3deg); } 80% { transform: scaleY(.94) skewX(-5deg); } }
 @keyframes petal { 0%, 55%, 100% { opacity: 0; } 27% { opacity: .75; } }
 @keyframes spark { 0%, 100% { transform: none; opacity: 1; } 35% { transform: translate(1.8px, -3.2px); opacity: .35; } 70% { transform: translate(-1.2px, -1.4px); opacity: 1; } }
 @keyframes lids { 0%, 91%, 97%, 100% { opacity: 0; } 92.5%, 95.5% { opacity: 1; } }
 @keyframes star { 0%, 70%, 100% { transform: scale(0); opacity: 0; } 84% { transform: scale(1) rotate(60deg); opacity: 1; } }
-@keyframes ember { 0% { opacity: 0; } 12% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--dx, 7px), -48px) scale(.3); } }
+@keyframes ember { 0% { opacity: 0; } 12% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--dx), -210%) scale(.3); } }
 
 /* Снимок повёрнут, и мелкий текст на нём мылится: рисуем втрое крупнее и уменьшаем. */
-.caption { display: block; height: 31px; overflow: hidden; color: #3d2f63; }
-.caption u { display: block; width: 300%; margin-left: -100%; text-align: center; text-decoration: none; font: 800 39px/93px Manrope, sans-serif; font-variant-numeric: tabular-nums; transform: scale(calc(1 / 3)); transform-origin: 50% 0; will-change: transform; }
-.on .caption { color: #1c1233; }
+.caption { display: block; height: 23px; overflow: hidden; color: #1c1233; }
+.caption u { display: block; width: 300%; margin-left: -100%; text-align: center; text-decoration: none; font: 800 39px/66px Manrope, sans-serif; font-variant-numeric: tabular-nums; transform: scale(calc(1 / 3)); transform-origin: 50% 0; will-change: transform; }
 .lost .caption { color: #b4234a; }
 #act, .aim #now { display: none; }
 .aim #act { display: inline; }
