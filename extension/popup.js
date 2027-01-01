@@ -559,6 +559,7 @@ function renderHome() {
   const end = viaMihomo(sub) ? leadsTo(sub, sub.mihomo.main || sub.mihomo.groups[0].name) : '';
   const past = !!end && (end === 'DIRECT' || sub.mihomo.direct.includes(end)); // провайдер по умолчанию пускает сайты напрямую
   setHeading(current ? end || current.name : 'Выберите сервер');
+  $('hint').classList.toggle('warn', !state.core && !!connected && past);
   setText($('hint'), state.core ? coreStep() : connected && past ? `Сайты без своей группы идут мимо VPN. Сервер выбирается в «${sub.mihomo.main}»` : lost ? 'Интернет в браузере закрыт, пробую снова' : ip?.lost ? 'Сервер не отвечает, выберите другой' : (connecting ? 'Ещё пара секунд…' : connected ? 'Теперь вы под защитой WISP' : 'Нажмите на снимок, чтобы включить VPN') + owner);
   $('live').hidden = !connected;
 

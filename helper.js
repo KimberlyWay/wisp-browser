@@ -13,7 +13,7 @@ const fromLinks = require('./links');
 const DIR = __dirname;
 const DATA = path.join(DIR, 'data');
 const XRAY = path.join(DIR, 'bin', 'xray.exe');
-const VERSION = '0.6.5';
+const VERSION = '0.7.0';
 const PING_URL = 'http://www.gstatic.com/generate_204';
 const PING_LIMIT = 8000;   // сколько ждём ответа от сервера
 const PING_RETRY = 700;    // через сколько пробуем ещё одним соединением
@@ -484,14 +484,17 @@ const update = require('./update')(DIR, dial);
 const mihomo = require('./mihomo')(DIR, DATA, { children, portOpen, sleep, fetchFile: update.fetchFile });
 const AGENTS = [`mihomo/1.19.35 wisp/${VERSION}`, 'clash.meta']; // по ним провайдер понимает, какой конфиг отдать
 
+const showCore = (percent) => send({ event: 'core', percent });
 const getCore = async () => {
-  await mihomo.install(core?.port, (percent) => send({ event: 'core', percent }));
+  await mihomo.install(core?.port, showCore);
   return {};
 };
+const needCore = () => mihomo.ensure(core?.port, showCore);
 
 // Временное ядро: без правил, только серверы и группы. Живёт ещё 20 секунд, вдруг откроют следующую группу.
 const peeks = new Map(); // id → { text, iface, child: Promise, users, timer }
 async function glance(id, text, work) {
+  await needCore();
   const iface = await realInterface();
   let peek = peeks.get(id);
   if (peek && (peek.text !== text || peek.iface !== iface)) {
@@ -556,6 +559,33 @@ async function loadMihomo({ sub: id, url, spare = [] }) {
 // Выбор человека. Варианта больше нет в конфиге — остаётся тот, что решил провайдер.
 async function applyPicks(child, picks) {
   await Promise.all(Object.entries(picks || {}).map(([group, name]) => mihomo.pick(child, group, name).catch(() => {})));
+}
+
+// В первый раз ядро качает списки правил и пока обрывает все соединения сразу. Это не «сервер не отвечает», ждём.
+async function prepared(target) {
+  for (const until = Date.now() + 30000; Date.now() < until && target === core; await sleep(200)) {
+    const sock = dial(target.port, 'www.gstatic.com', 80);
+    const started = Date.now();
+    await new Promise((done) => {
+      sock.ready.then(() => sock.write('HEAD /generate_204 HTTP/1.1\r\nHost: www.gstatic.com\r\n\r\n'), () => {});
+      sock.on('close', done);
+      sock.on('error', done);
+      setTimeout(done, 300);
+    });
+    sock.destroy();
+    if (Date.now() - started >= 250) return;
+    if (sock.bytesRead > 20) return; // ответ сайта, а не одно приветствие SOCKS
+  }
+}
+
+// Ответа нет: вдруг выбранная группа держится за неживой сервер. Проверяем её и пробуем ещё раз.
+async function secondTry(target) {
+  const child = target.child;
+  if (!child || target !== core) return null;
+  const all = await mihomo.catalog(child).catch(() => ({}));
+  const names = [...new Set(Object.values(target.picks || {}))].filter((n) => all[n]?.all);
+  await Promise.all(names.map((n) => mihomo.delay(child, all, n, PING_URL, 5000)));
+  return target === core ? measure(target.port) : null;
 }
 
 async function pick({ sub: id, group, name }) {
@@ -666,6 +696,8 @@ async function connect({ sub: id, name, mihomo: other, picks }) {
   if (other && !text) throw new Error('Конфига Mihomo ещё нет, обновите подписку');
   const profile = text ? null : getServer(id, name);
   const mine = ++turn;
+  if (text) await needCore();
+  if (mine !== turn) throw new Error('cancelled');
   await killCore();
   const iface = await realInterface();
   // Мимо чужого VPN не вышло — пробуем обычным путём, через него.
@@ -683,7 +715,9 @@ async function connect({ sub: id, name, mihomo: other, picks }) {
       if (core === target) core = null;
       throw mine === turn ? e : new Error('cancelled');
     }
-    const ms = await measure(target.port);
+    if (text) await prepared(target);
+    let ms = mine === turn ? await measure(target.port) : null;
+    if (text && ms === null && mine === turn) ms = await secondTry(target);
     if (ms !== null && mine === turn) await settled(target.port);
     if (mine !== turn) { target.child?.kill(); throw new Error('cancelled'); }
     if (ms !== null) {

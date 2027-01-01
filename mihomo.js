@@ -7,12 +7,13 @@ const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
 
 const VERSION = 'v1.19.35-r1';
+const OWN = 'https://github.com/KimberlyWay/wisp-browser/releases/download/mihomo-1.19.35-r1/'; // копии лежат у нас: чужие ссылки меняются
 const CORE = {
-  url: `https://github.com/legiz-ru/Prizrak-Core/releases/download/${VERSION}/prizrak-core-windows-amd64-compatible-${VERSION}.zip`,
+  url: `${OWN}prizrak-core-windows-amd64-compatible-${VERSION}.zip`,
   sha256: 'a5e56949d00b10a69043f18998a4536d655a5c29592d797d20359dca0b0f280b',
 };
 const MODEL = { // по ней группы smart выбирают сервер
-  url: 'https://github.com/vernesong/mihomo/releases/download/LightGBM-Model/Model.bin',
+  url: OWN + 'Model.bin',
   sha256: '23633022a815fb34e510befe1c176ba50af3ced48f08b172454f4cd6b8327788',
 };
 
@@ -106,30 +107,61 @@ function notes(text) {
 }
 
 module.exports = (dir, data, { children, portOpen, sleep, fetchFile }) => {
-  const exe = path.join(dir, 'bin', 'prizrak-core.exe');
-  const model = path.join(dir, 'bin', 'Model.bin');
-  const mark = path.join(dir, 'bin', 'prizrak-core.txt');
-  const has = () => {
-    try { return fs.readFileSync(mark, 'utf8') === VERSION && fs.existsSync(exe) && fs.existsSync(model); } catch { return false; }
+  const bin = path.join(dir, 'bin');
+  // Версия в имени файла: новое ядро ложится рядом со старым и не мешает ему работать.
+  const exe = path.join(bin, `prizrak-core-${VERSION}.exe`);
+  const model = path.join(bin, `model-${MODEL.sha256.slice(0, 8)}.bin`);
+  const has = () => fs.existsSync(exe) && fs.existsSync(model);
+  const last = (pattern) => { try { return fs.readdirSync(bin).filter((n) => pattern.test(n)).sort().map((n) => path.join(bin, n)).pop(); } catch { return undefined; } };
+  const usable = () => {
+    if (has()) return { exe, model };
+    const old = { exe: last(/^prizrak-core-v.*\.exe$/), model: last(/^model-[0-9a-f]{8}\.bin$/) };
+    return old.exe && old.model ? old : null;
   };
   const textFile = (id) => path.join(data, id + '.yaml');
   // Здесь ядро хранит списки правил и опыт smart. У временного ядра папка своя, чтобы не мешать работающему.
   const home = (id, bare) => path.join(data, id + (bare ? '.peek' : '.mihomo'));
 
-  async function install(port, progress) {
+  let installing = null;
+  const install = (port, progress) => (installing ||= download(port, progress).finally(() => { installing = null; }));
+
+  // Ядра нет (антивирус, сбой) — качаем и ждём. Есть прошлое — работаем на нём, а новое качаем рядом.
+  let tidy = false;
+  async function ensure(port, progress) {
+    if (has()) {
+      if (!tidy) clean();
+      tidy = true;
+      return;
+    }
+    const ready = install(port, usable() ? () => {} : progress);
+    if (usable()) ready.catch(() => {});
+    else await ready;
+  }
+
+  // Прошлые версии. Занятую другим браузером уберём в следующий раз.
+  function clean() {
+    for (const old of fs.readdirSync(bin)) {
+      if (/^(prizrak-core|model[-.])/i.test(old) && ![exe, model].includes(path.join(bin, old))) try { fs.rmSync(path.join(bin, old)); } catch {}
+    }
+  }
+
+  async function download(port, progress) {
     if (has()) return;
-    const zip = path.join(dir, 'bin', `core-${process.pid}.zip`);
-    const fresh = path.join(dir, 'bin', `model-${process.pid}.bin`);
-    const folder = path.join(dir, 'bin', `core-${process.pid}`);
+    fs.mkdirSync(bin, { recursive: true });
+    const zip = path.join(bin, `core-${process.pid}.zip`);
+    const fresh = path.join(bin, `fresh-${process.pid}.bin`);
+    const folder = path.join(bin, `core-${process.pid}`);
     try {
       await fetchFile(CORE.url, zip, CORE.sha256, port, (p) => progress(Math.floor(p * 0.72)));
       await fetchFile(MODEL.url, fresh, MODEL.sha256, port, (p) => progress(72 + Math.floor(p * 0.28)));
       fs.mkdirSync(folder, { recursive: true });
       await new Promise((done, fail) => execFile('C:/Windows/System32/tar.exe', ['-x', '-f', zip, '-C', folder], { windowsHide: true }, (e) => (e ? fail(new Error('архив не открылся')) : done())));
       const name = fs.readdirSync(folder).find((n) => n.endsWith('.exe'));
-      fs.renameSync(path.join(folder, name), exe);
-      fs.renameSync(fresh, model);
-      fs.writeFileSync(mark, VERSION);
+      // Второй браузер мог успеть раньше: тогда файл уже есть, и он такой же.
+      const put = (from, to) => { try { fs.renameSync(from, to); } catch (e) { if (!fs.existsSync(to)) throw e; } };
+      put(fresh, model);
+      put(path.join(folder, name), exe);
+      clean();
     } catch (e) {
       throw new Error('Ядро Mihomo не скачалось: ' + e.message);
     } finally {
@@ -147,14 +179,21 @@ module.exports = (dir, data, { children, portOpen, sleep, fetchFile }) => {
   }
 
   async function start(id, text, options) {
-    if (!has()) throw new Error('Ядро Mihomo ещё не скачано');
+    const files = usable();
+    if (!files) throw new Error('Ядро Mihomo не скачано');
     const place = home(id, options.bare);
     fs.mkdirSync(place, { recursive: true });
-    if (!fs.existsSync(path.join(place, 'Model.bin'))) {
-      try { fs.linkSync(model, path.join(place, 'Model.bin')); } catch { fs.copyFileSync(model, path.join(place, 'Model.bin')); }
+    const inside = path.join(place, 'Model.bin');
+    const mark = path.join(place, 'model.txt');
+    let known = '';
+    try { known = fs.existsSync(inside) ? fs.readFileSync(mark, 'utf8') : ''; } catch {}
+    if (known !== path.basename(files.model)) {
+      fs.rmSync(inside, { force: true });
+      try { fs.linkSync(files.model, inside); } catch { fs.copyFileSync(files.model, inside); }
+      fs.writeFileSync(mark, path.basename(files.model));
     }
     const secret = crypto.randomBytes(16).toString('hex');
-    const child = spawn(exe, ['-d', place, '-f', '-'], { windowsHide: true });
+    const child = spawn(files.exe, ['-d', place, '-f', '-'], { windowsHide: true });
     children.add(child);
     child.secret = secret;
     child.meter = options.meter;
@@ -288,8 +327,8 @@ module.exports = (dir, data, { children, portOpen, sleep, fetchFile }) => {
   const read = (id) => { try { return fs.readFileSync(textFile(id), 'utf8'); } catch { return ''; } };
   const write = (id, text) => fs.writeFileSync(textFile(id), text);
   const forget = (id) => { for (const f of [textFile(id), home(id), home(id, true)]) fs.rmSync(f, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); };
-  const version = () => (has() ? 'Mihomo ' + VERSION : 'Mihomo не скачан');
+  const version = () => (has() ? 'Mihomo ' + VERSION : usable() ? 'Mihomo прошлой версии, новая качается' : 'Mihomo не скачан');
 
-  return { has, install, start, groups, catalog, current, leaves, hosts, pick, cut, delay, traffic, read, write, forget, isConfig, version };
+  return { install, ensure, start, groups, catalog, current, leaves, hosts, pick, cut, delay, traffic, read, write, forget, isConfig, version };
 };
 Object.assign(module.exports, { build, blocks, isConfig, addresses, notes });

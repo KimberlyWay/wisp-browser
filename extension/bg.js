@@ -83,13 +83,17 @@ function helper() {
       return tell();
     }
     if (m.event === 'core') {
-      if (state.core) state.core.percent = m.percent;
+      // Ядро может докачиваться и само: вышла новая версия или файл удалил антивирус.
+      state.core ||= { to: 'mihomo', step: 'load', self: true };
+      state.core.percent = m.percent;
+      if (state.core.self && m.percent >= 100) state.core = null;
       return tell();
     }
     if (m.event === 'dropped') return void restore();
     const w = waiting.get(m.id);
     if (!w) return;
     waiting.delete(m.id);
+    if (!m.ok && state.core?.self) state.core = null; // ядро само не докачалось
     m.ok ? w.resolve(m.data) : w.reject(new Error(m.error));
     rest();
   });
@@ -196,6 +200,7 @@ async function connect(target) {
   if (!target) throw new Error('Сначала добавьте подписку');
   const mine = ++turn;
   const wasOn = on;
+  if (state.core?.self) state.core = null; // осталось от прерванной загрузки
   clearTimeout(retryTimer);
   Object.assign(state, { selected: target, connected: null, connecting: target, ip: null });
   show();
@@ -217,6 +222,7 @@ async function connect(target) {
     else await disconnect();
     throw e;
   } finally {
+    if (state.core?.self) state.core = null;
     if (mine === turn) state.connecting = null;
     await save();
     show();
@@ -353,7 +359,7 @@ async function learn(sub) {
 
 // Меняем ядро. Каждый шаг виден в окошке. Известные группы показываем сразу, а свежий конфиг берём следом.
 async function changeCore(value) {
-  if (state.core || value === state.settings.core) return;
+  if ((state.core && !state.core.self) || value === state.settings.core) return;
   const step = (name) => { state.core = { to: value, step: name }; tell(); };
   const learning = new Map();
   try {

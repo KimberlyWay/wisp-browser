@@ -121,6 +121,64 @@ async function selfUpdate() {
   });
 }
 
+// Второе ядро: качается из нашего выпуска, запускается с чужим конфигом и не трогает систему.
+// Всё делает установленный помощник, подписку ему подсовываем вместо сети.
+async function otherCore() {
+  const config = [
+    'mixed-port: 7890', 'allow-lan: true', 'external-controller: 0.0.0.0:9090', 'tun:', '  enable: true', '  auto-route: true',
+    'proxies:', '  - {name: Прямо, type: direct}',
+    'proxy-groups:',
+    '  - {name: Сайты, type: select, proxies: [Запас, Умный, DIRECT]}',
+    '  - {name: Запас, type: fallback, hidden: true, proxies: [Прямо], url: "http://www.gstatic.com/generate_204", interval: 300}',
+    '  - {name: Умный, type: smart, uselightgbm: true, proxies: [Прямо, DIRECT], url: "http://www.gstatic.com/generate_204", interval: 300}',
+    'rules:', '  - MATCH,Сайты', ''].join('\n');
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'wisp-core-'));
+  const stub = path.join(folder, 'stub.js');
+  fs.writeFileSync(stub, `const real = fetch; globalThis.fetch = (u, o) => (String(u).startsWith('https://sub.invalid/') ? Promise.resolve(new Response(${JSON.stringify(config)})) : real(u, o));`);
+  const child = spawn(at('node.exe'), ['-r', stub, at('helper.js')], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const wait = new Map();
+  let buffer = Buffer.alloc(0), id = 0;
+  child.stdout.on('data', (d) => {
+    buffer = Buffer.concat([buffer, d]);
+    while (buffer.length >= 4 && buffer.length >= 4 + buffer.readUInt32LE(0)) {
+      const size = buffer.readUInt32LE(0);
+      const m = JSON.parse(buffer.subarray(4, 4 + size));
+      buffer = buffer.subarray(4 + size);
+      wait.get(m.id)?.(m);
+    }
+  });
+  const call = (cmd, args) => new Promise((resolve, reject) => {
+    wait.set(++id, (m) => (m.ok ? resolve(m.data) : reject(new Error(m.error))));
+    const body = Buffer.from(JSON.stringify({ id, cmd, ...args }));
+    const head = Buffer.alloc(4);
+    head.writeUInt32LE(body.length);
+    child.stdin.write(Buffer.concat([head, body]));
+  });
+  const limit = setTimeout(() => child.kill(), 120000);
+  child.on('exit', () => { for (const w of wait.values()) w({ error: 'помощник остановился' }); });
+  const sub = 'abcdef654321';
+  try {
+    await call('getCore');
+    check('ядро скачано', fs.readdirSync(at('bin')).some((n) => /^prizrak-core-v.*\.exe$/.test(n)));
+    const found = await call('loadMihomo', { sub, url: 'https://sub.invalid/' });
+    check('группы: ' + found.groups.map((g) => g.name).join(', '), found.groups.length === 2 && found.main === 'Сайты');
+    for (const name of ['Запас', 'Умный']) {
+      const { port, ms } = await call('connect', { sub, name: 'x', mihomo: true, picks: { Сайты: name } });
+      check(`подключилось через «${name}», ${ms} мс`, port > 0 && ms >= 0);
+    }
+    const open = execFileSync('netstat', ['-ano'], { encoding: 'latin1' }).split('\n').filter((l) => /0\.0\.0\.0:(7890|9090)\s/.test(l));
+    check('чужие порты не открыты', !open.length);
+    check('чужой TUN не включён', !Object.keys(os.networkInterfaces()).some((n) => /meta|mihomo/i.test(n)));
+    await call('forget', { sub });
+    check('данные подписки удалены', !fs.readdirSync(at('data')).some((n) => n.startsWith(sub)));
+  } finally {
+    clearTimeout(limit);
+    child.stdin.end();
+    await sleep(1500);
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+}
+
 (async () => {
   const { version } = require('../extension/manifest.json');
   const setup = path.resolve(exe);
@@ -131,6 +189,9 @@ async function selfUpdate() {
   check('файлы на месте', ['node.exe', 'helper.js', 'links.js', 'update.js', 'mihomo.js', 'host.cmd', 'bin/xray.exe', 'bin/geoip.dat', 'bin/geosite.dat', 'extension/popup.html'].every((f) => fs.existsSync(at(f))));
   check('версия ' + version, diskVersion() === version && fs.readFileSync(at('helper.js'), 'utf8').includes(`VERSION = '${version}'`));
   check('помощник записан в Chrome и Edge', browsers.every(registered));
+
+  console.log('Ядро Mihomo');
+  await otherCore().catch((e) => check(e.message, false));
 
   if (host === 'com.wisp.browser') {
     for (const [name, file] of [['Chrome', CHROME], ['Edge', EDGE]]) {

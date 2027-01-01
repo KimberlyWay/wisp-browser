@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "WISP VPN",
   "description": "VPN WISP для браузера",
-  "version": "0.6.5",
+  "version": "0.7.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAl083fWPuu6QhxPH+GXQztq36HNrvPCznZYJ+UK+dm5jboKWz+hO9vYwW7G6sZqRf6O2NFp3mqcprcSfdDcWwZUl6WGefy55/ZCAg25f8arWo1ANY8cmewPDYCGWlvDav86hR0yeJMEc+pWVNwlByuaKssbgbZobrlIjHIFQKXNdzFGfnvH+msnyFN+o8c3hAs1qDsNo5jGlymKwbOW0XePRDwjFEC++8TCujOURcyOnwg+DNAiWWqVV9NPV9//zFJzbTqovYs06gDivNB8NeE8ccQdwyP0fY6E0XzLLnq01r3Y42EMBLeKaBOSuL82CUoD0ugn9RnCVc6JV3OccGCwIDAQAB",
   "permissions": [
     "proxy",

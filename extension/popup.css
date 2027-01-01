@@ -84,6 +84,7 @@ main, section { position: relative; z-index: 1; flex: 1; min-height: 0; }
 }
 #hint { min-height: 44px; font-size: 13px; line-height: 18px; color: var(--dim); }
 .on #hint { min-height: 0; }
+#hint.warn { color: #fbbf24; }
 #live { display: flex; gap: 14px; align-items: center; height: 18px; margin-top: 8px; font-size: 12.5px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #live span { display: flex; align-items: center; gap: 4px; min-width: 78px; }
 #live i { font-style: normal; }
