@@ -171,10 +171,13 @@ async function load({ sub: id, url, spare = [], agent }) {
   return { servers: names, notes, params };
 }
 
-function forget({ sub: id }) {
+async function forget({ sub: id }) {
   const file = subFile(id);
   subs.delete(id);
   fs.rmSync(file, { force: true });
+  runs.delete(id);
+  await closePeek(id);
+  if (core?.text && core.sub === id) await stop();
   mihomo.forget(id);
   return {};
 }
@@ -417,8 +420,13 @@ const icmpPing = (host, source) => new Promise((done) => {
 });
 
 // TCP и ICMP меряют дорогу до самого сервера. Прямой адрес закрыт — берём следующий из конфига.
-async function plainPing(profile, type, iface) {
+const plainOne = (type, iface, host, port) => {
   const source = iface && os.networkInterfaces()[iface]?.find((a) => a.family === 'IPv4')?.address;
+  const from = net.isIP(host) ? source : undefined;
+  return type === 'tcp' ? tcpPing(host, port, from) : icmpPing(host, from);
+};
+
+async function plainPing(profile, type, iface) {
   const seen = new Set();
   for (const outbound of structuredClone(profile.outbounds)) {
     flatten(outbound);
@@ -426,8 +434,7 @@ async function plainPing(profile, type, iface) {
     if (!address || !port || seen.has(address)) continue;
     if (seen.size >= 3) break;
     seen.add(address);
-    const from = net.isIP(address) ? source : undefined;
-    const ms = await (type === 'tcp' ? tcpPing(address, Number(port), from) : icmpPing(address, from));
+    const ms = await plainOne(type, iface, address, Number(port));
     if (ms !== null) return ms;
   }
   return null;
@@ -465,8 +472,9 @@ async function ping(request) {
   return { done: run === pingRun };
 }
 
-function pingStop() {
-  pingRun++;
+function pingStop({ sub: id, mihomo: other } = {}) {
+  if (other) runs.delete(id);
+  else pingRun++;
   return {};
 }
 
@@ -481,10 +489,43 @@ const getCore = async () => {
   return {};
 };
 
-// Ядро на несколько секунд: без правил, только серверы и группы.
+// Временное ядро: без правил, только серверы и группы. Живёт ещё 20 секунд, вдруг откроют следующую группу.
+const peeks = new Map(); // id → { text, iface, child: Promise, users, timer }
 async function glance(id, text, work) {
-  const child = await mihomo.start(id, text, { port: await freePort(), meter: await freePort(), iface: await realInterface(), bare: true });
-  try { return await work(child); } finally { child.kill(); await child.gone; }
+  const iface = await realInterface();
+  let peek = peeks.get(id);
+  if (peek && (peek.text !== text || peek.iface !== iface)) {
+    await closePeek(id);
+    peek = peeks.get(id);
+  }
+  if (!peek) {
+    peek = { text, iface, users: 0, timer: 0 };
+    peek.child = (async () => mihomo.start(id, text, { port: await freePort(), meter: await freePort(), iface, bare: true }))();
+    peeks.set(id, peek);
+  }
+  const mine = peek;
+  clearTimeout(mine.timer);
+  mine.users++;
+  try {
+    const child = await mine.child;
+    if (!children.has(child)) throw new Error('Временное ядро остановилось');
+    return await work(child);
+  } catch (e) {
+    if (peeks.get(id) === mine) peeks.delete(id);
+    mine.child.then((c) => c.kill(), () => {});
+    throw e;
+  } finally {
+    if (!--mine.users && peeks.get(id) === mine) mine.timer = setTimeout(() => closePeek(id), 20000);
+  }
+}
+
+async function closePeek(id) {
+  const peek = peeks.get(id);
+  if (!peek) return;
+  clearTimeout(peek.timer);
+  peeks.delete(id);
+  const child = await peek.child.catch(() => null);
+  if (child) { child.kill(); await child.gone; }
 }
 
 async function loadMihomo({ sub: id, url, spare = [] }) {
@@ -527,19 +568,53 @@ async function pick({ sub: id, group, name }) {
   return {};
 }
 
-async function pingMihomo({ sub: id, names, url, limit }) {
-  const run = ++pingRun;
+// Кто сейчас работает внутри групп.
+const isLive = (id) => !!(core?.child && core.text && core.sub === id);
+async function nows({ sub: id }) {
+  return isLive(id) ? mihomo.current(core.child) : {};
+}
+
+const runs = new Map(); // id → номер замера: новый отменяет прежний, но только у своей подписки
+async function pingMihomo({ sub: id, names, type, url, limit }) {
+  const run = {};
+  runs.set(id, run);
+  const actual = () => runs.get(id) === run;
   const queue = [...names];
-  const work = (child) => Promise.all(Array.from({ length: 20 }, async () => { // ядро одно на всех, можно шире
-    while (queue.length && run === pingRun) {
-      const name = queue.shift();
-      const ms = await mihomo.delay(child, name, /^https?:\/\/\S+$/i.test(url || '') ? url : PING_URL, limit || PING_LIMIT);
-      if (run === pingRun) send({ event: 'ping', sub: id, name, ms });
-    }
-  }));
-  if (core?.child && core.text && core.sub === id) await work(core.child);
-  else await glance(id, mihomo.read(id), work);
-  return { done: run === pingRun };
+  const live = isLive(id);
+  const text = live ? core.text : mihomo.read(id);
+  const plain = type === 'tcp' || type === 'icmp';
+  const iface = plain ? await realInterface() : null;
+  const tried = new Map(); // один сервер стоит во многих группах, меряем его один раз
+  const reach = (host, port) => {
+    const key = host + ' ' + port;
+    if (!tried.has(key)) tried.set(key, plainOne(type, iface, host, port));
+    return tried.get(key);
+  };
+  async function plainDelay(all, name, hosts) {
+    const known = mihomo.leaves(all, name).map((n) => hosts.get(n)).filter(Boolean);
+    if (!known.length) return undefined; // напрямую или адрес неизвестен: мерить нечего
+    const answers = await Promise.all(known.map((at) => reach(at.host, at.port)));
+    const good = answers.filter((ms) => ms !== null);
+    return good.length ? Math.min(...good) : null;
+  }
+  const check = /^https?:\/\/\S+$/i.test(url || '') ? url : PING_URL;
+  const work = async (child) => {
+    const all = await mihomo.catalog(child);
+    const hosts = plain ? mihomo.hosts(id, text, !live) : null;
+    const one = async () => { // ядро одно на всех, можно шире
+      while (queue.length && actual()) {
+        const name = queue.shift();
+        const ms = await (plain ? plainDelay(all, name, hosts) : mihomo.delay(child, all, name, check, limit || 5000)).catch(() => null);
+        if (actual()) send({ event: 'ping', sub: id, name, ms });
+      }
+    };
+    const who = async () => { const now = await mihomo.current(child).catch(() => null); if (now && actual()) send({ event: 'now', sub: id, now }); };
+    await Promise.all(Array.from({ length: 20 }, one));
+    await who();
+  };
+  if (live) await work(core.child);
+  else await glance(id, text, work);
+  return { done: actual() };
 }
 
 // ---------- подключение ----------
@@ -709,7 +784,7 @@ function send(message) {
   process.stdout.write(Buffer.concat([head, body]));
 }
 
-const commands = { load, forget, connect, stop, ping, pingStop, stats, whoami, report, latest, getUpdate, install, getCore, loadMihomo, pick };
+const commands = { load, forget, connect, stop, ping, pingStop, stats, whoami, report, latest, getUpdate, install, getCore, loadMihomo, pick, nows };
 
 let input = Buffer.alloc(0);
 process.stdin.on('data', (chunk) => {

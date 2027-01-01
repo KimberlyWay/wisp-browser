@@ -210,11 +210,6 @@ function makePick(id, name) {
   };
 }
 
-// Что за вариант: словами, а не типом из конфига.
-const KINDS = {
-  Direct: 'Напрямую', Smart: 'Учится и выбирает лучший', LoadBalance: 'Распределяет сайты по серверам',
-  Fallback: 'С запасными путями', URLTest: 'Самый быстрый', Reject: 'Не открывать', RejectDrop: 'Не открывать',
-};
 
 // Варианты группы, выезжают снизу. Пинг в открытой шторке обновляется на ходу.
 let sheetSync = null;
@@ -229,14 +224,13 @@ function openPick(id, name) {
   const ends = group.all.map((option) => leadsTo(sub, option));
   const options = group.all.map((option, i) => {
     const ms = el('span', { className: 'ms' });
-    const type = sub.mihomo.types?.[option] || '';
-    const text = el('span', { className: 'name' }, el('span', { textContent: option }),
-      el('small', { textContent: KINDS[type] ?? (type === 'Selector' ? ends[i] : type) }));
+    const via = el('small');
+    const text = el('span', { className: 'name' }, el('span', { textContent: option }), via);
     const b = el('button', { type: 'button', className: option === now ? 'sel' : '' }, text, ms);
     b.setAttribute('role', 'menuitem');
     if (canPick(group)) b.onclick = () => { closeMenu(); ask('pick', { sub: id, group: name, name: option }); };
     else b.disabled = true;
-    return { b, ms, end: ends[i] };
+    return { b, ms, via, option, end: ends[i] };
   });
   const list = el('div', { className: 'options' }, ...options.map((o) => o.b));
   const measureAll = () => ask('pingGroup', { sub: id, group: name, names: ends });
@@ -251,6 +245,11 @@ function openPick(id, name) {
   sheetSync = () => {
     if (!list.isConnected || $('sheet').hidden) { sheetSync = null; return; }
     const value = (o) => state.pings[id]?.[o.end];
+    const { now: nows = {}, notes = {} } = find().sub?.mihomo || {};
+    for (const o of options) { // описание от провайдера, а если его нет — через какой сервер вариант идёт сейчас
+      const via = nows[o.end] || o.end;
+      setText(o.via, notes[o.option] || (via === o.option ? '' : via));
+    }
     for (const o of options) paintPing(o.ms, value(o), !!state.pending[id]?.includes(o.end));
     working(ping, 'beat', options.some((o) => state.pending[id]?.includes(o.end)));
     const fast = state.settings.sort === 'ping';
@@ -263,7 +262,11 @@ function openPick(id, name) {
   $('sheet').className = '';
   $('sheet').hidden = false;
   sheetSync();
-  if (!state.pinging[id] && ends.some((end) => state.pings[id]?.[end] === undefined)) measureAll();
+  ask('nows', { sub: id });
+  const plain = ['tcp', 'icmp'].includes(state.settings.pingType);
+  const isDirect = (end) => end === 'DIRECT' || sub.mihomo.direct.includes(end);
+  const unknown = ends.filter((end) => state.pings[id]?.[end] === undefined && !(plain && isDirect(end)) && !state.pending[id]?.includes(end));
+  if (unknown.length) measureAll();
   const current = list.querySelector('.sel') || options[0].b;
   current?.scrollIntoView({ block: 'center' });
   current?.focus({ focusVisible: false, preventScroll: true });
@@ -632,7 +635,7 @@ function soundRows() {
   return [row('Звуки', 'Как на сайте mywisp.uk', box), volume];
 }
 
-const CORES = { xray: 'Xray', mihomo: 'Mihomo Smart' };
+const CORES = { xray: 'Xray', mihomo: 'Mihomo' };
 function coreStep() {
   const { to, step, percent } = state.core;
   if (step === 'load') return percent === undefined ? `Включаю ${CORES[to]}…` : `Скачиваю ${CORES[to]}: ${percent}%`;
@@ -640,15 +643,13 @@ function coreStep() {
 }
 
 function coreRow() {
-  const box = el('select', {}, el('option', { value: 'xray', textContent: 'Xray' }), el('option', { value: 'mihomo', textContent: 'Mihomo Smart' }));
+  const box = el('select', {}, el('option', { value: 'xray', textContent: 'Xray' }), el('option', { value: 'mihomo', textContent: 'Mihomo' }));
   const line = row('Ядро', '', box);
   box.onchange = () => { Sound.play('tab', { k: box.selectedIndex }); ask('set', { key: 'core', value: box.value }); };
   controls.push(() => {
     box.disabled = !!state.core;
     box.value = state.core?.to || state.settings.core;
-    setText(line.caption, state.core ? coreStep()
-      : state.settings.core === 'mihomo' ? 'Группы и правила из конфига провайдера. Экспериментальное'
-        : 'Mihomo умеет группы и умный выбор, докачает 33 МБ');
+    setText(line.caption, state.core ? coreStep() : 'Xray показывает серверы, Mihomo — группы');
   });
   return line;
 }
@@ -692,6 +693,19 @@ function sitesCard() {
       iconButton(svg('close'), 'Убрать из списка', () => ask('site', { host, listed: false }), 'small'))));
   });
   return el('div', { className: 'card pad' }, hint, chips, form);
+}
+
+// Mihomo всегда спрашивает одним и тем же запросом (HEAD), поэтому отдельный пункт там лишний.
+function pingTypeRow() {
+  const line = selectRow('pingType', 'Вид пинга', 'Через VPN — самый честный',
+    [['proxy', 'Через VPN'], ['proxy-head', 'Через VPN, HEAD'], ['tcp', 'TCP'], ['icmp', 'ICMP']]);
+  const box = line.querySelector('select');
+  controls.push(() => {
+    const only = state.settings.core === 'mihomo';
+    box.options[1].hidden = only;
+    if (only && box.value === 'proxy-head') box.value = 'proxy';
+  });
+  return line;
 }
 
 function buildSettings() {
@@ -745,8 +759,7 @@ function buildSettings() {
         [['auto', 'Как у провайдера'], ['1', 'Каждый час'], ['6', 'Раз в 6 часов'], ['24', 'Раз в сутки'], ['0', 'Вручную']]),
       selectRow('sort', 'Порядок', 'Как расположить серверы',
         [['without', 'Как в подписке'], ['ping', 'Сначала быстрые'], ['alphabet', 'По алфавиту']]),
-      selectRow('pingType', 'Вид пинга', 'Через VPN — самый честный',
-        [['proxy', 'Через VPN'], ['proxy-head', 'Через VPN, HEAD'], ['tcp', 'TCP'], ['icmp', 'ICMP']]),
+      pingTypeRow(),
       selectRow('pingView', 'Показывать пинг', 'Число или шкала', [['time', 'Числом'], ['icon', 'Шкалой']]),
       toggleRow('pingOnOpen', 'Пинг при открытии', 'Не чаще раза в пять минут')),
     el('h2', { textContent: 'Защита' }),

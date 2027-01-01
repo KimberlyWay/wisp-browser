@@ -73,6 +73,11 @@ function helper() {
       state.pending[m.sub] = state.pending[m.sub]?.filter((n) => n !== m.name);
       return tell();
     }
+    if (m.event === 'now') {
+      const sub = findSub(m.sub);
+      if (sub?.mihomo) sub.mihomo.now = m.now;
+      return tell();
+    }
     if (m.event === 'update') {
       if (state.update?.step === 'load') state.update.percent = m.percent;
       return tell();
@@ -336,8 +341,8 @@ const loadArgs = (sub) => ({
 async function learn(sub) {
   if (state.settings.core !== 'mihomo') return;
   try {
-    const { groups, main, direct, types } = await call('loadMihomo', loadArgs(sub));
-    sub.mihomo = { groups, main, direct, types };
+    const { groups, main, direct, notes } = await call('loadMihomo', loadArgs(sub));
+    sub.mihomo = { groups, main, direct, notes, now: sub.mihomo?.now };
     const picks = {};
     for (const { name, all } of groups) if (all.includes(sub.picks?.[name])) picks[name] = sub.picks[name];
     sub.picks = picks;
@@ -504,26 +509,49 @@ chrome.notifications.onClicked.addListener((id) => {
 let chain = Promise.resolve(); // подписки мерим по очереди, чтобы не мешали друг другу
 let running = null;
 
-function ping(id, name, list) {
+// Сколько ждать ответа и какой адрес спрашивать, решает провайдер.
+function pingArgs(sub) {
+  const limit = Number(sub.params?.['proxy-ping-timeout']);
+  return {
+    sub: sub.id,
+    type: state.settings.pingType,
+    url: sub.params?.['check-url-via-proxy'],
+    limit: limit >= 5 && limit <= 15 ? limit * 1000 : undefined,
+  };
+}
+
+// Mihomo меряет одним ядром, очередь не нужна. Открыли другую группу — новый замер сменяет прежний.
+const measuring = {};
+async function pingMihomo(sub, tag, list) {
+  const { id } = sub;
+  const { groups } = sub.mihomo;
+  const pickers = new Set(groups.filter((g) => g.type === 'Selector').map((g) => g.name));
+  const names = list || [...new Set(groups.flatMap((g) => [g.name, ...g.all]))].filter((n) => !pickers.has(n));
+  const mine = measuring[id] = {};
+  state.pinging[id] = tag;
+  state.pending[id] = [...names];
+  tell();
+  await call('ping', { ...pingArgs(sub), names, mihomo: true }).catch(() => {});
+  if (measuring[id] !== mine) return;
+  delete measuring[id];
+  if (tag === true) pinged[id] = Date.now();
+  pingEnd(id);
+  await save();
+  tell();
+}
+
+function ping(id, name) {
   const sub = findSub(id);
   if (!sub || state.pinging[id]) return;
-  const other = viaMihomo(sub);
-  const names = list || (name ? [name] : other ? [...new Set(sub.mihomo.groups.flatMap((g) => [g.name, ...g.all]))].filter((n) => !sub.mihomo.groups.some((g) => g.name === n && g.type === 'Selector')) : undefined);
+  if (viaMihomo(sub)) return void pingMihomo(sub, true);
+  const names = name ? [name] : undefined;
   state.pinging[id] = name || true;
   state.pending[id] = names || [...sub.servers];
   tell();
   chain = chain.then(async () => {
     if (!state.pinging[id]) return;
     running = id;
-    const limit = Number(sub.params?.['proxy-ping-timeout']);
-    await call('ping', {
-      sub: id,
-      names,
-      mihomo: other,
-      type: state.settings.pingType,
-      url: sub.params?.['check-url-via-proxy'],
-      limit: limit >= 5 && limit <= 15 ? limit * 1000 : undefined,
-    }).catch(() => {});
+    await call('ping', { ...pingArgs(sub), names }).catch(() => {});
     running = null;
     if (state.pinging[id] && !name) pinged[id] = Date.now();
     pingEnd(id);
@@ -539,6 +567,10 @@ function pingEnd(id) {
 
 function pingStop(id) {
   pingEnd(id);
+  if (measuring[id]) {
+    delete measuring[id];
+    call('pingStop', { sub: id, mihomo: true }).catch(() => {});
+  }
   if (running === id) call('pingStop').catch(() => {});
 }
 
@@ -659,8 +691,15 @@ const actions = {
   // Пинг одной группы Mihomo: names — серверы, к которым ведут её варианты.
   pingGroup({ sub: id, group, names }) {
     const tag = 'group:' + group;
-    if (state.pinging[id] === tag) return pingStop(id);
-    if (!state.pinging[id] && viaMihomo(findSub(id))) ping(id, tag, [...new Set(names)]);
+    const sub = findSub(id);
+    if (!viaMihomo(sub) || state.pinging[id] === tag) return; // уже меряется, не обрываем
+    pingMihomo(sub, tag, [...new Set(names)]);
+  },
+  // Открыли группу: узнаём, какие серверы в ней работают прямо сейчас.
+  async nows({ sub: id }) {
+    const sub = findSub(id);
+    const now = await call('nows', { sub: id });
+    if (sub?.mihomo && Object.keys(now).length) { sub.mihomo.now = now; tell(); }
   },
   async pick({ sub: id, group, name }) {
     const sub = findSub(id);
