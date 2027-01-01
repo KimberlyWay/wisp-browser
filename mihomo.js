@@ -1,0 +1,186 @@
+// Второе ядро, Mihomo (сборка Prizrak-Core: умеет группы smart). Конфиг целиком приходит по ссылке подписки.
+// Сами его не разбираем: убираем лишнее, а группы и серверы спрашиваем у ядра, оно понимает любой конфиг.
+const fs = require('fs');
+const net = require('net');
+const path = require('path');
+const crypto = require('crypto');
+const { spawn, execFile } = require('child_process');
+
+const VERSION = 'v1.19.35-r1';
+const CORE = {
+  url: `https://github.com/legiz-ru/Prizrak-Core/releases/download/${VERSION}/prizrak-core-windows-amd64-compatible-${VERSION}.zip`,
+  sha256: 'a5e56949d00b10a69043f18998a4536d655a5c29592d797d20359dca0b0f280b',
+};
+const MODEL = { // по ней группы smart выбирают сервер
+  url: 'https://github.com/vernesong/mihomo/releases/download/LightGBM-Model/Model.bin',
+  sha256: '23633022a815fb34e510befe1c176ba50af3ced48f08b172454f4cd6b8327788',
+};
+
+// Чужой конфиг рассчитан на целую систему. Порты, TUN и доступ снаружи задаём только мы.
+const OURS = new RegExp('^(port|(socks|redir|tproxy|mixed)-port|allow-lan|bind-address|lan-.*|authentication|skip-auth-prefixes'
+  + '|external-.*|secret|listeners|tunnels|tun|tuic-server|ss-config|vmess-config|iptables|ebpf|inbound-.*|interface-name|routing-mark'
+  + '|log-level|find-process-mode|enable-process|profile|ntp|lgbm-.*|mode)$');
+const RULES = /^(rules|rule-providers|sub-rules|dns|hosts|sniffer)$/;
+
+// Делит текст на куски по ключам верхнего уровня.
+function blocks(text) {
+  const out = [{ key: '', lines: [] }];
+  for (const line of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    if (/^(---|\.\.\.)/.test(line)) continue;
+    const key = line.match(/^(?:"([^"]+)"|'([^']+)'|([^\s#'"\-{[][^:]*?))\s*:(?:\s|$)/);
+    if (key) out.push({ key: key[1] || key[2] || key[3], lines: [] });
+    out.at(-1).lines.push(line);
+  }
+  return out;
+}
+
+const isConfig = (text) => {
+  const keys = blocks(text).map((b) => b.key);
+  return keys.includes('proxy-groups') && (keys.includes('proxies') || keys.includes('proxy-providers'));
+};
+
+// bare — только серверы и группы: для списка и пинга правила не нужны.
+function build(text, { port, meter, secret, iface, bare }) {
+  const kept = blocks(text).filter(({ key }) => !OURS.test(key) && !(bare && RULES.test(key)));
+  for (const b of kept) if (b.key === 'dns') b.lines = b.lines.filter((line) => !/^\s+["']?listen["']?\s*:/.test(line));
+  const own = {
+    'mixed-port': port, 'allow-lan': false, 'bind-address': '127.0.0.1',
+    'external-controller': '127.0.0.1:' + meter, secret,
+    mode: 'rule', 'log-level': 'warning', 'find-process-mode': 'off',
+    tun: { enable: false }, profile: { 'store-selected': false, 'store-fake-ip': false }, 'lgbm-auto-update': false,
+    ...(iface && { 'interface-name': iface }),
+    ...(bare && { rules: ['MATCH,DIRECT'] }),
+  };
+  return [...kept.flatMap((b) => b.lines), ...Object.entries(own).map(([k, v]) => `${k}: ${JSON.stringify(v)}`), ''].join('\n');
+}
+
+module.exports = (dir, data, { children, portOpen, sleep, fetchFile }) => {
+  const exe = path.join(dir, 'bin', 'prizrak-core.exe');
+  const model = path.join(dir, 'bin', 'Model.bin');
+  const mark = path.join(dir, 'bin', 'prizrak-core.txt');
+  const has = () => {
+    try { return fs.readFileSync(mark, 'utf8') === VERSION && fs.existsSync(exe) && fs.existsSync(model); } catch { return false; }
+  };
+  const textFile = (id) => path.join(data, id + '.yaml');
+  const home = (id) => path.join(data, id + '.mihomo'); // здесь ядро хранит списки правил и опыт smart
+
+  async function install(port, progress) {
+    if (has()) return;
+    const zip = path.join(dir, 'bin', `core-${process.pid}.zip`);
+    const fresh = path.join(dir, 'bin', `model-${process.pid}.bin`);
+    const folder = path.join(dir, 'bin', `core-${process.pid}`);
+    try {
+      await fetchFile(CORE.url, zip, CORE.sha256, port, (p) => progress(Math.floor(p * 0.72)));
+      await fetchFile(MODEL.url, fresh, MODEL.sha256, port, (p) => progress(72 + Math.floor(p * 0.28)));
+      fs.mkdirSync(folder, { recursive: true });
+      await new Promise((done, fail) => execFile('C:/Windows/System32/tar.exe', ['-x', '-f', zip, '-C', folder], { windowsHide: true }, (e) => (e ? fail(new Error('архив не открылся')) : done())));
+      const name = fs.readdirSync(folder).find((n) => n.endsWith('.exe'));
+      fs.renameSync(path.join(folder, name), exe);
+      fs.renameSync(fresh, model);
+      fs.writeFileSync(mark, VERSION);
+    } catch (e) {
+      throw new Error('Ядро Mihomo не скачалось: ' + e.message);
+    } finally {
+      for (const f of [zip, fresh, folder]) fs.rmSync(f, { recursive: true, force: true });
+    }
+  }
+
+  async function api(core, url, { method = 'GET', body, wait = 3000 } = {}) {
+    const res = await fetch(`http://127.0.0.1:${core.meter}${url}`, {
+      method, headers: { authorization: 'Bearer ' + core.secret }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(wait),
+    });
+    const text = await res.text();
+    if (!res.ok) throw new Error(JSON.parse(text || '{}').message || 'ядро ответило ' + res.status);
+    return text ? JSON.parse(text) : {};
+  }
+
+  async function start(id, text, options) {
+    if (!has()) throw new Error('Ядро Mihomo ещё не скачано');
+    const place = home(id);
+    fs.mkdirSync(place, { recursive: true });
+    if (!fs.existsSync(path.join(place, 'Model.bin'))) {
+      try { fs.linkSync(model, path.join(place, 'Model.bin')); } catch { fs.copyFileSync(model, path.join(place, 'Model.bin')); }
+    }
+    const secret = crypto.randomBytes(16).toString('hex');
+    const child = spawn(exe, ['-d', place, '-f', '-'], { windowsHide: true });
+    children.add(child);
+    child.secret = secret;
+    child.meter = options.meter;
+    child.gone = new Promise((done) => {
+      const end = () => { children.delete(child); done(); };
+      child.on('exit', end);
+      child.on('error', end);
+    });
+    let log = '';
+    const collect = (d) => { log = (log + d).slice(-3000); };
+    child.stdout.on('data', collect);
+    child.stderr.on('data', collect);
+    child.stdin.on('error', () => {});
+    child.stdin.end(build(text, { ...options, secret }));
+    for (let n = 0; n < 500; n++) { // в первый раз ядро ещё скачивает списки правил
+      await sleep(40);
+      if (!children.has(child)) {
+        const reason = log.match(/level=(?:fatal|error) msg="((?:[^"\\]|\\.)*)"/)?.[1] || log.trim().slice(-200);
+        throw new Error('Mihomo не принял конфиг: ' + reason.slice(0, 200));
+      }
+      if (await portOpen(options.port)) {
+        // Последнее слово за ядром: если чужой TUN или доступ из сети всё же включились, не работаем.
+        const now = await api(child, '/configs');
+        if (!now.tun?.enable && !now['allow-lan']) return child;
+        child.kill();
+        throw new Error('Конфиг провайдера меняет настройки всей системы, такой не запускаю');
+      }
+    }
+    child.kill();
+    throw new Error('Mihomo не запустился вовремя');
+  }
+
+  // Группы так, как их видит ядро: вместе с серверами из вложенных списков и фильтров.
+  async function groups(core, text) {
+    const { proxies } = await api(core, '/proxies');
+    const list = (proxies.GLOBAL?.all || Object.keys(proxies)).filter((n) => proxies[n]?.all && n !== 'GLOBAL' && !proxies[n].hidden);
+    const main = blocks(text).filter((b) => b.key === 'rules').flatMap((b) => b.lines)
+      .map((line) => line.match(/^\s*-\s*["']?MATCH\s*,\s*([^,"']+?)\s*(?:["',]|\s#|$)/)?.[1]).filter(Boolean).pop() || '';
+    return {
+      main,
+      direct: Object.keys(proxies).filter((n) => proxies[n].type === 'Direct'),
+      groups: list.map((name) => ({ name, type: proxies[name].type, all: proxies[name].all })),
+    };
+  }
+
+  const point = (name) => '/proxies/' + encodeURIComponent(name);
+
+  async function pick(core, group, name) {
+    await api(core, point(group), { method: 'PUT', body: { name } });
+  }
+
+  // Открытые соединения остались бы на старом сервере.
+  async function cut(core, group) {
+    const { connections } = await api(core, '/connections');
+    await Promise.all((connections || []).filter((c) => c.chains?.includes(group))
+      .map((c) => api(core, '/connections/' + c.id, { method: 'DELETE' }).catch(() => {})));
+  }
+
+  async function delay(core, name, url, limit) {
+    const query = `/delay?timeout=${limit}&url=${encodeURIComponent(url)}`;
+    const ask = () => api(core, point(name) + query, { wait: limit + 1000 }).then((r) => r.delay || null, () => null);
+    const first = await ask();
+    if (first !== null) return first;
+    // Группа могла держаться за неживой сервер: проверяем всех, кто в ней, и спрашиваем ещё раз.
+    const ok = await api(core, `/group/${encodeURIComponent(name)}${query}`, { wait: limit + 1000 }).then(() => true, () => false);
+    return ok ? ask() : null;
+  }
+
+  async function traffic(core) {
+    const { uploadTotal: up = 0, downloadTotal: down = 0 } = await api(core, '/connections', { wait: 1500 });
+    return { up, down };
+  }
+
+  const read = (id) => { try { return fs.readFileSync(textFile(id), 'utf8'); } catch { return ''; } };
+  const write = (id, text) => fs.writeFileSync(textFile(id), text);
+  const forget = (id) => { for (const f of [textFile(id), home(id)]) fs.rmSync(f, { recursive: true, force: true }); };
+  const version = () => (has() ? 'Mihomo ' + VERSION : 'Mihomo не скачан');
+
+  return { has, install, start, groups, pick, cut, delay, traffic, read, write, forget, isConfig, version };
+};
+Object.assign(module.exports, { build, blocks, isConfig });

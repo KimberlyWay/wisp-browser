@@ -14,6 +14,7 @@ const DEFAULTS = {
   update: 'auto',         // auto | часы | 0 — вручную
   autoStart: true,
   selfUpdate: true,       // новые версии ставить самому, когда VPN выключен
+  core: 'xray',           // или mihomo: группы и правила из конфига провайдера
   guard: false,           // VPN оборвался — не пускать сайты напрямую
   notify: true,
   decor: true,
@@ -34,6 +35,7 @@ const state = {
   loading: {},       // { подписка: true }
   settings: { ...DEFAULTS },
   missing: false,    // помощник не установлен
+  core: null,        // идёт загрузка ядра Mihomo: { percent }
   update: null,      // { version, step: undefined | load | install | error, percent, error }
 };
 let chosen = {};     // что человек выбрал сам
@@ -50,6 +52,8 @@ const save = () => chrome.storage.local.set({
 const findSub = (id) => state.subs.find((s) => s.id === id);
 const same = (a, b) => !!a && !!b && a.sub === b.sub && a.name === b.name;
 const yes = (v) => v === '1' || v === 'true';
+// Подписка работает через Mihomo, если он выбран и провайдер отдал для него конфиг. Иначе через Xray.
+const viaMihomo = (sub) => state.settings.core === 'mihomo' && !!sub?.mihomo?.groups;
 
 // ---------- помощник ----------
 
@@ -71,6 +75,10 @@ function helper() {
     }
     if (m.event === 'update') {
       if (state.update?.step === 'load') state.update.percent = m.percent;
+      return tell();
+    }
+    if (m.event === 'core') {
+      if (state.core) state.core.percent = m.percent;
       return tell();
     }
     if (m.event === 'dropped') return void restore();
@@ -187,12 +195,14 @@ async function connect(target) {
   Object.assign(state, { selected: target, connected: null, connecting: target, ip: null });
   show();
   try {
-    const answer = await call('connect', target);
+    const sub = findSub(target.sub);
+    const other = viaMihomo(sub);
+    const answer = await call('connect', { ...target, mihomo: other, picks: sub?.picks });
     if (mine !== turn) return;
     socks = answer.port;
     await takeProxy();
     if (mine !== turn) return void (state.connecting || await freeProxy());
-    (state.pings[target.sub] ||= {})[target.name] = answer.ms;
+    if (!other) (state.pings[target.sub] ||= {})[target.name] = answer.ms;
     Object.assign(state, { connected: target, blocked: false, since: Date.now() });
     on = true;
     lookup();
@@ -322,6 +332,44 @@ const loadArgs = (sub) => ({
   agent: /^[\x20-\x7e]{1,300}$/.test(sub.params?.['change-user-agent'] || '') ? sub.params['change-user-agent'] : undefined,
 });
 
+// Конфиг Mihomo той же подписки. Не вышло: работаем по прошлому, а если его не было — через Xray.
+async function learn(sub) {
+  if (state.settings.core !== 'mihomo') return;
+  try {
+    const { groups, main, direct } = await call('loadMihomo', loadArgs(sub));
+    sub.mihomo = { groups, main, direct };
+    const picks = {};
+    for (const { name, all } of groups) if (all.includes(sub.picks?.[name])) picks[name] = sub.picks[name];
+    sub.picks = picks;
+  } catch (e) {
+    sub.mihomo = { ...sub.mihomo, error: e.message };
+  }
+}
+
+// Меняем ядро: качаем, если его ещё нет, берём конфиги и переподключаемся.
+async function changeCore(value) {
+  if (state.core) return;
+  if (value === 'mihomo') {
+    state.core = { percent: 0 };
+    tell();
+    try { await call('getCore'); } finally { state.core = null; tell(); }
+  }
+  chosen.core = value;
+  settle();
+  for (const { id } of state.subs) pingStop(id);
+  state.pings = {};
+  pinged = {};
+  await save();
+  tell();
+  if (value === 'mihomo') await Promise.all(state.subs.map(learn));
+  await save();
+  tell();
+  for (const { id } of state.subs) ping(id);
+  if (on && state.selected) await connect(state.selected);
+  const refused = state.subs.find((sub) => value === 'mihomo' && !viaMihomo(sub));
+  if (refused) throw new Error(`${refused.name}: ${refused.mihomo?.error || 'нет конфига'}. Эта подписка пойдёт через Xray.`);
+}
+
 const loads = {}; // обновления, которые уже идут: нажатие во время фонового дожидается его же
 const refresh = (id) => (loads[id] ||= reload(id).finally(() => { delete loads[id]; }));
 
@@ -334,6 +382,7 @@ async function reload(id) {
   try {
     const before = sub.servers;
     absorb(sub, await call('load', loadArgs(sub)));
+    await learn(sub);
     const { selected } = state;
     if (selected?.sub === id && !sub.servers.includes(selected.name) && !same(selected, state.connected)) {
       const place = Math.max(0, Math.min(before.indexOf(selected.name), sub.servers.length - 1));
@@ -356,6 +405,7 @@ async function add(text) {
   if (state.subs.some((s) => s.url === url)) throw new Error('Эта подписка уже добавлена');
   const sub = { id: crypto.randomUUID().replaceAll('-', '').slice(0, 12), url, spare, name };
   absorb(sub, await call('load', loadArgs(sub)));
+  await learn(sub);
   state.subs.push(sub);
   state.selected ||= { sub: sub.id, name: sub.servers[0] };
   settle();
@@ -449,8 +499,10 @@ let running = null;
 function ping(id, name) {
   const sub = findSub(id);
   if (!sub || state.pinging[id]) return;
+  const other = viaMihomo(sub);
+  const names = name ? [name] : other ? [...new Set(sub.mihomo.groups.flatMap((g) => [g.name, ...g.all]))].filter((n) => !sub.mihomo.groups.some((g) => g.name === n && g.type === 'Selector')) : undefined;
   state.pinging[id] = name || true;
-  state.pending[id] = name ? [name] : [...sub.servers];
+  state.pending[id] = names || [...sub.servers];
   tell();
   chain = chain.then(async () => {
     if (!state.pinging[id]) return;
@@ -458,7 +510,8 @@ function ping(id, name) {
     const limit = Number(sub.params?.['proxy-ping-timeout']);
     await call('ping', {
       sub: id,
-      names: name ? [name] : undefined,
+      names,
+      mihomo: other,
       type: state.settings.pingType,
       url: sub.params?.['check-url-via-proxy'],
       limit: limit >= 5 && limit <= 15 ? limit * 1000 : undefined,
@@ -595,10 +648,24 @@ const actions = {
     state.selected = target;
     await save();
   },
+  async pick({ sub: id, group, name }) {
+    const sub = findSub(id);
+    if (!sub?.mihomo?.groups?.some((g) => g.name === group && g.all.includes(name))) return;
+    (sub.picks ||= {})[group] = name;
+    await save();
+    tell();
+    const live = state.connected?.sub === id;
+    if (live) {
+      await call('pick', { sub: id, group, name });
+      state.ip = null;
+      lookup();
+    } else if (state.connecting?.sub === id) await connect(state.connecting);
+  },
   toggle: () => (on || state.connecting ? disconnect() : connect(state.selected)),
   ping: ({ sub, name }) => (state.pinging[sub] ? pingStop(sub) : ping(sub, name)),
   async set({ key, value }) {
     if (!Object.hasOwn(DEFAULTS, key)) return;
+    if (key === 'core') return changeCore(value === 'mihomo' ? 'mihomo' : 'xray');
     chosen[key] = value;
     settle();
     if (key === 'pingType') { // старые числа с новыми сравнивать нельзя
@@ -624,7 +691,7 @@ const actions = {
     const { text } = await call('report');
     return [
       `WISP VPN ${VERSION}, ${navigator.userAgent.match(/(Edg|Chrome)\/[\d.]+/g)?.pop() || ''}`,
-      `Состояние: ${state.blocked ? 'интернет закрыт' : state.connected ? 'подключено' : 'отключено'}, пинг ${state.settings.pingType}`,
+      `Состояние: ${state.blocked ? 'интернет закрыт' : state.connected ? 'подключено' : 'отключено'}, пинг ${state.settings.pingType}, ядро ${state.settings.core}`,
       ...state.subs.map((s) => `Подписка: серверов ${s.servers.length}, обновлена ${new Date(s.updated).toLocaleString('ru-RU')}${s.error ? ', ошибка: ' + s.error : ''}`),
       text,
     ].join('\n');

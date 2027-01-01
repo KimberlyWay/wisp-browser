@@ -325,3 +325,10 @@ option { background: #1e1b2e; color: var(--paper); }
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
 }
+
+/* варианты группы Mihomo */
+#sheet .options { max-height: 300px; overflow-y: auto; }
+#sheet .options button > span:first-child { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#sheet .options .ms { height: auto; padding: 0; line-height: 1; }
+#sheet .options .sel { background: rgba(var(--purple), .26); }
+#sheet .options button:disabled { color: inherit; cursor: default; }

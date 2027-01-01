@@ -72,18 +72,10 @@ module.exports = (dir, dial) => {
     }).catch(() => { throw new Error('GitHub не отвечает, версию не узнать'); });
   }
 
-  async function get(version, port, progress) {
-    if (!installed || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Нечего обновлять');
-    const base = `${RELEASES}/download/v${version}/${FILE}`;
-    const file = path.join(folder, `${version}-${process.pid}.exe`);
-    fs.mkdirSync(folder, { recursive: true });
-    await either(port, async (via) => {
-      let text = '';
-      for await (const part of await open(base + '.sha256', via)) text += part;
-      const expected = text.match(/^[0-9a-f]{64}(?=\s)/)?.[0];
-      if (!expected) throw new Error('нет контрольной суммы');
-
-      const res = await open(base, via);
+  // Скачивает файл и сверяет сумму. Не совпала — файла не будет.
+  async function save(url, file, expected, via, progress) {
+    try {
+      const res = await open(url, via);
       const total = Number(res.headers['content-length']) || 0;
       const hash = crypto.createHash('sha256');
       const out = fs.openSync(file, 'w');
@@ -100,10 +92,26 @@ module.exports = (dir, dial) => {
         fs.closeSync(out);
       }
       if (hash.digest('hex') !== expected) throw new Error('файл повреждён');
-    }).catch((e) => {
+    } catch (e) {
       fs.rmSync(file, { force: true });
-      throw new Error('Обновление не скачалось: ' + e.message);
-    });
+      throw e;
+    }
+  }
+
+  const fetchFile = (url, file, expected, port, progress) => either(port, (via) => save(url, file, expected, via, progress));
+
+  async function get(version, port, progress) {
+    if (!installed || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Нечего обновлять');
+    const base = `${RELEASES}/download/v${version}/${FILE}`;
+    const file = path.join(folder, `${version}-${process.pid}.exe`);
+    fs.mkdirSync(folder, { recursive: true });
+    await either(port, async (via) => {
+      let text = '';
+      for await (const part of await open(base + '.sha256', via)) text += part;
+      const expected = text.match(/^[0-9a-f]{64}(?=\s)/)?.[0];
+      if (!expected) throw new Error('нет контрольной суммы');
+      await save(base, file, expected, via, progress);
+    }).catch((e) => { throw new Error('Обновление не скачалось: ' + e.message); });
     return { file };
   }
 
@@ -121,5 +129,5 @@ module.exports = (dir, dial) => {
     });
   }
 
-  return { latest, get, install };
+  return { latest, get, install, fetchFile };
 };

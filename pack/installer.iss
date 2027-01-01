@@ -81,6 +81,7 @@ Source: "{#ExtractFilePath(Node)}LICENSE"; DestDir: "{app}"; DestName: "node-LIC
 Source: "{#Root}helper.js"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Root}links.js"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Root}update.js"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Root}mihomo.js"; DestDir: "{app}"; Flags: ignoreversion
 Source: "host.cmd"; DestDir: "{app}"; Flags: ignoreversion
 Source: "com.wisp.browser.json"; DestDir: "{app}"; DestName: "{#Host}.json"; Flags: ignoreversion
 Source: "look\wisp.ico"; DestDir: "{app}"; Flags: ignoreversion
@@ -95,6 +96,9 @@ Root: HKCU; Subkey: "Software\Microsoft\Edge\NativeMessagingHosts\{#Host}"; Valu
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\data"
 Type: filesandordirs; Name: "{app}\update"
+Type: files; Name: "{app}\bin\prizrak-core.exe"
+Type: files; Name: "{app}\bin\prizrak-core.txt"
+Type: files; Name: "{app}\bin\Model.bin"
 Type: files; Name: "{app}\extension\manifest.json"
 Type: files; Name: "{app}\hwid.txt"
 
@@ -149,7 +153,7 @@ begin
   try
     Locator := CreateOleObject('WbemScripting.SWbemLocator');
     Service := Locator.ConnectServer('.', 'root\cimv2');
-    List := Service.ExecQuery('SELECT * FROM Win32_Process WHERE Name = ''node.exe'' OR Name = ''xray.exe''');
+    List := Service.ExecQuery('SELECT * FROM Win32_Process WHERE Name = ''node.exe'' OR Name = ''xray.exe'' OR Name = ''prizrak-core.exe''');
     for I := 0 to List.Count - 1 do begin
       Item := List.ItemIndex(I);
       if VarIsNull(Item.ExecutablePath) then Continue;

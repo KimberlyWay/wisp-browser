@@ -163,6 +163,72 @@ function makeRow(id, name) {
   };
 }
 
+// ---------- группа Mihomo в списке ----------
+
+const viaMihomo = (sub) => state.settings.core === 'mihomo' && !!sub?.mihomo?.groups;
+const canPick = (group) => group.type === 'Selector';
+const chosenIn = (sub, group) => sub.picks?.[group.name] || group.all[0];
+
+// Куда группа ведёт в итоге: выбранный вариант сам может быть группой.
+function leadsTo(sub, name) {
+  const seen = new Set();
+  for (let group; !seen.has(name) && (group = sub.mihomo.groups.find((g) => g.name === name)) && canPick(group); name = chosenIn(sub, group)) seen.add(name);
+  return name;
+}
+
+function paintPing(ms, value, waits) {
+  ms.classList.remove('good', 'mid', 'bad');
+  if (value === undefined) return ms.replaceChildren(waits ? '•••' : '');
+  ms.classList.add(value === null || value >= 500 ? 'bad' : value < 200 ? 'good' : 'mid');
+  ms.replaceChildren(state.settings.pingView === 'icon' ? bars(value) : value === null ? 'нет ответа' : `${value} мс`);
+}
+
+function makePick(id, name) {
+  const title = el('span', { className: 'title', textContent: name, title: name });
+  const caption = el('small');
+  const ms = el('span', { className: 'ms' });
+  const node = el('div', { className: 'server', tabIndex: 0 }, el('div', { className: 'name' }, title, caption), ms);
+  node.onclick = () => openPick(id, name);
+  node.onkeydown = (e) => { if (e.key === 'Enter') node.click(); };
+  return {
+    node,
+    update(sub) {
+      const group = sub.mihomo.groups.find((g) => g.name === name);
+      const end = leadsTo(sub, name);
+      setText(caption, canPick(group) ? chosenIn(sub, group) : 'Выбирает сервер сама');
+      const direct = sub.mihomo.direct.includes(end) || end === 'DIRECT';
+      paintPing(ms, direct ? undefined : state.pings[id]?.[end], !direct && !!state.pending[id]?.includes(end));
+    },
+  };
+}
+
+// Варианты группы, выезжают снизу.
+function openPick(id, name) {
+  const sub = state.subs.find((s) => s.id === id);
+  const group = sub?.mihomo?.groups.find((g) => g.name === name);
+  if (!group) return;
+  const now = canPick(group) ? chosenIn(sub, group) : '';
+  const options = group.all.map((option) => {
+    const ms = el('span', { className: 'ms' });
+    const end = leadsTo(sub, option);
+    if (!sub.mihomo.direct.includes(end)) paintPing(ms, state.pings[id]?.[end], false);
+    const b = el('button', { type: 'button', className: option === now ? 'sel' : '' }, el('span', { textContent: option }), ms);
+    b.setAttribute('role', 'menuitem');
+    if (canPick(group)) b.onclick = () => { closeMenu(); ask('pick', { sub: id, group: name, name: option }); };
+    else b.disabled = true;
+    return b;
+  });
+  const panel = $('sheet').querySelector('.panel');
+  const head = [el('i', { className: 'grip' }), el('b', { textContent: name })];
+  if (!canPick(group)) head.push(el('small', { textContent: 'Ядро само выбирает сервер из этого списка' }));
+  panel.replaceChildren(...head, el('div', { className: 'options' }, ...options));
+  $('sheet').className = '';
+  $('sheet').hidden = false;
+  const current = panel.querySelector('.sel') || options[0];
+  current?.scrollIntoView({ block: 'center' });
+  current?.focus({ focusVisible: false, preventScroll: true });
+}
+
 // ---------- подписка ----------
 
 // Подписки WISP узнаём по адресу, а на запасном адресе — по ссылкам на кабинет.
@@ -232,6 +298,7 @@ function makeGroup(id) {
       el('div', { className: 'info' }, el('span', {}, used, total), until), fail, banner),
     servers);
   const rows = new Map();
+  let kind = false; // строки — группы Mihomo, а не серверы
   let order = [];
   let bannerMark = '';
   let measuring = false;
@@ -285,7 +352,15 @@ function makeGroup(id) {
 
       // Порядок меняем, только когда пинг закончился: строки не прыгают под рукой.
       const { sort } = state.settings;
-      if (!all || order.length !== sub.servers.length) {
+      const other = viaMihomo(sub);
+      if (other !== kind) {
+        kind = other;
+        order = [];
+        for (const row of rows.values()) row.node.remove();
+        rows.clear();
+      }
+      if (other) order = sub.mihomo.groups.map((g) => g.name);
+      else if (!all || order.length !== sub.servers.length) {
         const ms = (n) => state.pings[id]?.[n] ?? Infinity;
         order = [...sub.servers];
         if (sort === 'ping') order.sort((a, b) => ms(a) - ms(b) || 0);
@@ -293,7 +368,7 @@ function makeGroup(id) {
       }
       for (const [key, row] of rows) if (!order.includes(key)) { row.node.remove(); rows.delete(key); }
       order.forEach((key, i) => {
-        if (!rows.has(key)) rows.set(key, makeRow(id, key));
+        if (!rows.has(key)) rows.set(key, (other ? makePick : makeRow)(id, key));
         const row = rows.get(key);
         row.update(sub);
         if (servers.children[i] !== row.node) servers.insertBefore(row.node, servers.children[i] || null);
@@ -436,8 +511,11 @@ function renderHome() {
   const current = connecting || connected || state.selected;
   const twins = state.subs.filter((s) => s.servers.includes(current?.name)).length > 1;
   const owner = twins ? ` · ${state.subs.find((s) => s.id === current.sub)?.name}` : '';
-  setHeading(current ? current.name : 'Выберите сервер');
-  setText($('hint'), lost ? 'Интернет в браузере закрыт, пробую снова' : ip?.lost ? 'Сервер не отвечает, выберите другой' : (connecting ? 'Ещё пара секунд…' : connected ? 'Теперь вы под защитой WISP' : 'Нажмите на снимок, чтобы включить VPN') + owner);
+  const sub = state.subs.find((s) => s.id === current?.sub);
+  const end = viaMihomo(sub) ? leadsTo(sub, sub.mihomo.main || sub.mihomo.groups[0].name) : '';
+  const past = !!end && (end === 'DIRECT' || sub.mihomo.direct.includes(end)); // провайдер по умолчанию пускает сайты напрямую
+  setHeading(current ? end || current.name : 'Выберите сервер');
+  setText($('hint'), connected && past ? `Сайты без своей группы идут мимо VPN. Сервер выбирается в «${sub.mihomo.main}»` : lost ? 'Интернет в браузере закрыт, пробую снова' : ip?.lost ? 'Сервер не отвечает, выберите другой' : (connecting ? 'Ещё пара секунд…' : connected ? 'Теперь вы под защитой WISP' : 'Нажмите на снимок, чтобы включить VPN') + owner);
   $('live').hidden = !connected;
 
   const subs = [...state.subs].sort((a, b) => isPinned(b) - isPinned(a));
@@ -511,6 +589,20 @@ function soundRows() {
   box.onchange = () => { Sound.turn(box.checked); volume.hidden = !box.checked; };
   range.oninput = () => Sound.level(Number(range.value));
   return [row('Звуки', 'Как на сайте mywisp.uk', box), volume];
+}
+
+function coreRow() {
+  const box = el('select', {}, el('option', { value: 'xray', textContent: 'Xray' }), el('option', { value: 'mihomo', textContent: 'Mihomo Smart' }));
+  const line = row('Ядро', '', box);
+  box.onchange = () => { Sound.play('tab', { k: box.selectedIndex }); ask('set', { key: 'core', value: box.value }); };
+  controls.push(() => {
+    box.disabled = !!state.core;
+    if (!state.core) box.value = state.settings.core;
+    setText(line.caption, state.core ? `Скачиваю Mihomo: ${state.core.percent}%`
+      : state.settings.core === 'mihomo' ? 'Группы и правила из конфига провайдера. Экспериментальное'
+        : 'Mihomo умеет группы и умный выбор, докачает 33 МБ');
+  });
+  return line;
 }
 
 function subRow(sub) {
@@ -600,6 +692,7 @@ function buildSettings() {
     el('h2', { textContent: 'Напрямую' }), sitesCard(),
     el('h2', { textContent: 'Серверы' }),
     el('div', { className: 'card rows' },
+      coreRow(),
       selectRow('update', 'Обновлять подписки', 'Обновляются сами, даже если окно закрыто',
         [['auto', 'Как у провайдера'], ['1', 'Каждый час'], ['6', 'Раз в 6 часов'], ['24', 'Раз в сутки'], ['0', 'Вручную']]),
       selectRow('sort', 'Порядок', 'Как расположить серверы',

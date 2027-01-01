@@ -128,7 +128,7 @@ async function selfUpdate() {
 
   console.log('Установка');
   run(setup);
-  check('файлы на месте', ['node.exe', 'helper.js', 'links.js', 'update.js', 'host.cmd', 'bin/xray.exe', 'bin/geoip.dat', 'bin/geosite.dat', 'extension/popup.html'].every((f) => fs.existsSync(at(f))));
+  check('файлы на месте', ['node.exe', 'helper.js', 'links.js', 'update.js', 'mihomo.js', 'host.cmd', 'bin/xray.exe', 'bin/geoip.dat', 'bin/geosite.dat', 'extension/popup.html'].every((f) => fs.existsSync(at(f))));
   check('версия ' + version, diskVersion() === version && fs.readFileSync(at('helper.js'), 'utf8').includes(`VERSION = '${version}'`));
   check('помощник записан в Chrome и Edge', browsers.every(registered));
 

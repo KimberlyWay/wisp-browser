@@ -1,5 +1,5 @@
 // Фоновый помощник расширения WISP. Chrome запускает его сам (native messaging),
-// он берёт подписки, запускает Xray и меряет пинг. Окна нет.
+// он берёт подписки, запускает Xray или Mihomo и меряет пинг. Окна нет.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -161,7 +161,7 @@ async function load({ sub: id, url, spare = [], agent }) {
   note(`подписка обновлена, серверов: ${names.length}`);
 
   // Конфиг включённого сервера изменился — тихо перезапускаем его с новым.
-  if (core?.sub === id && servers[core.name]
+  if (core?.sub === id && !core.text && servers[core.name]
     && JSON.stringify([servers[core.name], routes]) !== JSON.stringify([core.profile, core.routes])) {
     core.profile = servers[core.name];
     core.routes = routes;
@@ -175,6 +175,7 @@ function forget({ sub: id }) {
   const file = subFile(id);
   subs.delete(id);
   fs.rmSync(file, { force: true });
+  mihomo.forget(id);
   return {};
 }
 
@@ -433,7 +434,9 @@ async function plainPing(profile, type, iface) {
 }
 
 let pingRun = 0;
-async function ping({ sub: id, names, type = 'proxy', url, limit }) {
+async function ping(request) {
+  if (request.mihomo) return pingMihomo(request);
+  const { sub: id, names, type = 'proxy', url, limit } = request;
   const run = ++pingRun;
   const queue = (names || Object.keys(getSub(id)?.servers || {})).slice();
   const iface = await realInterface();
@@ -446,7 +449,7 @@ async function ping({ sub: id, names, type = 'proxy', url, limit }) {
       try {
         if (type === 'tcp' || type === 'icmp') {
           ms = await plainPing(getServer(id, name), type, iface);
-        } else if (core?.child && core.sub === id && core.name === name) {
+        } else if (core?.child && !core.text && core.sub === id && core.name === name) {
           ms = await measure(core.port, how); // включённый сервер меряем по живому соединению
         } else {
           const port = await freePort();
@@ -467,13 +470,86 @@ function pingStop() {
   return {};
 }
 
+// ---------- Mihomo ----------
+
+const update = require('./update')(DIR, dial);
+const mihomo = require('./mihomo')(DIR, DATA, { children, portOpen, sleep, fetchFile: update.fetchFile });
+const AGENTS = [`mihomo/1.19.35 wisp/${VERSION}`, 'clash.meta']; // по ним провайдер понимает, какой конфиг отдать
+
+const getCore = async () => {
+  await mihomo.install(core?.port, (percent) => send({ event: 'core', percent }));
+  return {};
+};
+
+// Ядро на несколько секунд: без правил, только серверы и группы.
+async function glance(id, text, work) {
+  const child = await mihomo.start(id, text, { port: await freePort(), meter: await freePort(), iface: await realInterface(), bare: true });
+  try { return await work(child); } finally { child.kill(); await child.gone; }
+}
+
+async function loadMihomo({ sub: id, url, spare = [] }) {
+  subFile(id);
+  let text = '';
+  let problem;
+  search: for (const address of [url, ...spare]) {
+    if (!/^https:\/\/\S+$/i.test(address || '')) continue;
+    for (const agent of AGENTS) {
+      try {
+        const answer = await download(address, agent);
+        if (mihomo.isConfig(answer.text)) { text = answer.text; break search; }
+      } catch (e) { problem = e; break; }
+    }
+  }
+  if (!text) throw problem || new Error('Провайдер не отдаёт конфиг для Mihomo');
+  const found = await glance(id, text, (child) => mihomo.groups(child, text));
+  if (!found.groups.length) throw new Error('В конфиге Mihomo нет групп');
+  mihomo.write(id, text);
+  note(`конфиг Mihomo обновлён, групп: ${found.groups.length}`);
+  if (core?.sub === id && core.text && core.text !== text) {
+    core.text = text;
+    restartCore();
+  }
+  return found;
+}
+
+// Выбор человека. Варианта больше нет в конфиге — остаётся тот, что решил провайдер.
+async function applyPicks(child, picks) {
+  await Promise.all(Object.entries(picks || {}).map(([group, name]) => mihomo.pick(child, group, name).catch(() => {})));
+}
+
+async function pick({ sub: id, group, name }) {
+  if (!core?.text || core.sub !== id) return {};
+  core.picks = { ...core.picks, [group]: name };
+  if (core.child) {
+    await mihomo.pick(core.child, group, name);
+    await mihomo.cut(core.child, group).catch(() => {});
+  }
+  return {};
+}
+
+async function pingMihomo({ sub: id, names, url, limit }) {
+  const run = ++pingRun;
+  const queue = [...names];
+  const work = (child) => Promise.all(Array.from({ length: PING_PARALLEL }, async () => {
+    while (queue.length && run === pingRun) {
+      const name = queue.shift();
+      const ms = await mihomo.delay(child, name, /^https?:\/\/\S+$/i.test(url || '') ? url : PING_URL, limit || PING_LIMIT);
+      if (run === pingRun) send({ event: 'ping', sub: id, name, ms });
+    }
+  }));
+  if (core?.child && core.text && core.sub === id) await work(core.child);
+  else await glance(id, mihomo.read(id), work);
+  return { done: run === pingRun };
+}
+
 // ---------- подключение ----------
 
-let core = null;   // { sub, name, profile, routes, port, meter, iface, child, restarts }
+let core = null;   // { sub, name, profile, routes, port, meter, iface, child, restarts }, у Mihomo вместо profile: text, picks
 let turn = 0;      // номер последней команды: старые попытки сами сходят со сцены
 
 async function launch(target) {
-  const child = await startXray(target.profile, target);
+  const child = target.text ? await mihomo.start(target.sub, target.text, target) : await startXray(target.profile, target);
+  if (target.text) await applyPicks(child, target.picks);
   if (target !== core) return void child.kill(); // пока запускались, выбрали другой
   target.child = child;
   child.gone.then(() => {
@@ -510,8 +586,10 @@ async function restartCore() {
   launch(target).catch(() => { if (target === core) { core = null; send({ event: 'dropped' }); } });
 }
 
-async function connect({ sub: id, name }) {
-  const profile = getServer(id, name);
+async function connect({ sub: id, name, mihomo: other, picks }) {
+  const text = other ? mihomo.read(id) : '';
+  if (other && !text) throw new Error('Конфига Mihomo ещё нет, обновите подписку');
+  const profile = text ? null : getServer(id, name);
   const mine = ++turn;
   await killCore();
   const iface = await realInterface();
@@ -519,7 +597,7 @@ async function connect({ sub: id, name }) {
   for (const via of iface ? [iface, null] : [null]) {
     if (mine !== turn) throw new Error('cancelled');
     const target = {
-      sub: id, name, profile, routes: getSub(id).routes || [], port: await freePort(), meter: await freePort(), iface: via,
+      sub: id, name, profile, text, picks, routes: text ? [] : getSub(id).routes || [], port: await freePort(), meter: await freePort(), iface: via,
       refused: via ? null : iface, child: null, restarts: [],
     };
     core = target;
@@ -559,6 +637,7 @@ setInterval(async () => {
 // Сколько байт прошло через включённый сервер.
 async function stats() {
   if (!core?.child) return null;
+  if (core.text) return mihomo.traffic(core.child);
   const res = await fetch(`http://127.0.0.1:${core.meter}/debug/vars`, { signal: AbortSignal.timeout(1500) });
   const { up, down } = await res.json().then((v) => ({ up: v.stats?.inbound?.socks?.uplink || 0, down: v.stats?.inbound?.socks?.downlink || 0 }));
   return { up, down };
@@ -604,8 +683,9 @@ async function report() {
     text: [
       `Помощник ${VERSION}, Node ${process.version}, Windows ${os.release()}`,
       await run(XRAY, ['version']),
+      mihomo.version(),
       'Другой VPN на компьютере: ' + (iface === undefined ? 'нет сети' : iface ? 'включён' : 'нет'),
-      'Сервер: ' + (core ? core.name : 'не подключён'),
+      'Сервер: ' + (core ? (core.text ? 'по группам Mihomo' : core.name) : 'не подключён'),
       '', ...journal,
     ].join('\n'),
   };
@@ -613,7 +693,6 @@ async function report() {
 
 // ---------- обновление ----------
 
-const update = require('./update')(DIR, dial);
 const latest = () => update.latest(core?.port);
 const getUpdate = ({ version }) => update.get(version, core?.port, (percent) => send({ event: 'update', percent }));
 const install = ({ version }) => {
@@ -630,7 +709,7 @@ function send(message) {
   process.stdout.write(Buffer.concat([head, body]));
 }
 
-const commands = { load, forget, connect, stop, ping, pingStop, stats, whoami, report, latest, getUpdate, install };
+const commands = { load, forget, connect, stop, ping, pingStop, stats, whoami, report, latest, getUpdate, install, getCore, loadMihomo, pick };
 
 let input = Buffer.alloc(0);
 process.stdin.on('data', (chunk) => {
