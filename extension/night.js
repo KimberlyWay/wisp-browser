@@ -1,5 +1,5 @@
 // Ночной лес с mywisp.uk: звёзды, звездопад и огонёк между ёлками. Стоит вместо новогоднего оформления.
-// Огонёк и падающую звезду можно поймать.
+// Падающую звезду можно поймать: она останется в небе.
 const Night = (() => {
   const { rng, noise, sized, clamp, row, still } = Scene;
   const PAD = 14; // запас по бокам: слои леса сдвигаются за мышью
@@ -10,8 +10,6 @@ const Night = (() => {
   ];
 
   let host, sky, c, W, H, trees, wisp, frame = 0, last = 0;
-  let say = () => {};
-  const found = new Set();
 
   // ---------- лес ----------
 
@@ -60,7 +58,7 @@ const Night = (() => {
   });
   const put = (image, x, y, r, alpha) => { c.globalAlpha = alpha; c.drawImage(image, x - r, y - r, r * 2, r * 2); };
 
-  let stars = [], comets = [], dust = [], embers = [];
+  let stars = [], comets = [], dust = [];
   let text = [], solid = [], looked = -1e9;
   const inside = (zones, x, y) => zones.some((z) => x > z.left - 8 && x < z.right + 8 && y > z.top - 6 && y < z.bottom + 6);
 
@@ -82,13 +80,12 @@ const Night = (() => {
   function drawStar(s, now, dt) {
     s.k += ((inside(text, s.x, s.y) ? 0.05 : 1) - s.k) * (still ? 1 : Math.min(1, dt * 7));
     const twinkle = still ? 0.85 : 0.72 + 0.28 * Math.sin(now / 1000 * s.w + s.p);
-    const near = lamp ? clamp(1 - Math.hypot(s.x - lamp.x, s.y - lamp.y) / 150, 0, 1) : 0; // огонёк рядом: звёзды разгораются
-    const a = Math.min(1, s.a * twinkle * s.k * (1 + near * 1.5));
+    const a = s.a * twinkle * s.k;
     if (s.q > 0.5) {
       const g = (6 + s.q * 9) * (0.8 + 0.2 * twinkle);
       put(RAYS, s.x, s.y, g, a * (s.q - 0.2) * 0.9); put(HALO, s.x, s.y, g * 0.8, a * 0.5);
     }
-    put(DOT, s.x, s.y, s.r * (1 + near * 0.4), a);
+    put(DOT, s.x, s.y, s.r, a);
   }
 
   // Все летят в одну сторону, как настоящий поток, и выбирают путь, где их видно.
@@ -125,31 +122,18 @@ const Night = (() => {
     return true;
   }
 
-  // Звёздная пыль остаётся за хвостом, искры сыплются с огонька.
+  // Звёздная пыль остаётся за хвостом и тихо гаснет.
   function speck(x, y, vx, vy, v, k) {
     const a = Math.random() * 6.283, q = v * Math.random();
     dust.push({ x, y, vx: vx + Math.cos(a) * q, vy: vy + Math.sin(a) * q, t: 0, life: 0.55 + Math.random() * 1.1, r: 0.9 + Math.random() * 1.3, s: Math.random() * 6, k });
   }
-  function sparks(x, y, n, v) {
-    for (let i = 0; i < n; i++) {
-      const a = Math.random() * 6.283, q = v * (0.35 + Math.random() * 0.75);
-      embers.push({ x, y, vx: Math.cos(a) * q, vy: Math.sin(a) * q - v * 0.25, t: 0, life: 0.6 + Math.random() * 0.9, r: 0.7 + Math.random() * 1.1, s: Math.random() * 6 });
-    }
-  }
-  const alive = (p, dt, drag, pull) => {
-    p.t += dt;
-    p.vx *= drag ** dt; p.vy = p.vy * drag ** dt + pull * dt;
-    p.x += p.vx * dt; p.y += p.vy * dt;
-    return p.t < p.life;
-  };
-  function drawBits(dt) {
-    dust = dust.filter((p) => alive(p, dt, 0.2, 10));
-    for (const p of dust) put(DOT, p.x, p.y, p.r, (1 - p.t / p.life) * p.k * (0.6 + 0.4 * Math.sin(p.t * 15 + p.s)));
-    embers = embers.filter((p) => alive(p, dt, 0.12, 16));
-    for (const p of embers) {
-      const k = 1 - p.t / p.life;
-      c.globalAlpha = k * (0.6 + 0.4 * Math.sin(p.t * 16 + p.s)); c.fillStyle = k > 0.6 ? '#ffe9c4' : '#f0ad66';
-      c.beginPath(); c.arc(p.x, p.y, p.r * (0.45 + 0.55 * k), 0, 6.29); c.fill();
+  function drawDust(dt) {
+    const drag = 0.2 ** dt;
+    dust = dust.filter((p) => (p.t += dt) < p.life);
+    for (const p of dust) {
+      p.vx *= drag; p.vy = p.vy * drag + 10 * dt;
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      put(DOT, p.x, p.y, p.r, (1 - p.t / p.life) * p.k * (0.6 + 0.4 * Math.sin(p.t * 15 + p.s)));
     }
   }
 
@@ -165,113 +149,21 @@ const Night = (() => {
 
   // ---------- огонёк ----------
 
-  // Бродит между деревьями и прячется за ближними. Два раза увернётся, на третий полетит за мышью.
-  const at = { x: 0, y: 0, mx: 0, my: 0 }; // где он и насколько его отнесло
-  let lamp = null, dash = null, tries = 0, tried = 0, turn = 0, calm = false, aim = 0, lean = 0;
-  const spot = () => [at.x + at.mx, at.y + at.my];
-  const way = (s) => 0.07 * Math.sin(s / 5.3 + 1);
-
-  function stray(now, dt) {
-    const s = now / 1000;
-    at.x = (0.5 + 0.4 * Math.sin(s / 17 + turn) + way(s)) * W;
-    at.y = H - 44 - Math.sin(s / 3.7) * 8 - Math.sin(s / 1.9 + 2) * 4;
-    if (dash) {
-      dash.t += dt;
-      const q = Math.min(1, dash.t / 0.42), ease = 1 - (1 - q) ** 3;
-      at.mx = dash.x0 + (dash.x1 - dash.x0) * ease; at.my = dash.y0 + (dash.y1 - dash.y0) * ease;
-      if (q >= 1) dash = null;
-    } else { at.mx *= 0.35 ** dt; at.my *= 0.35 ** dt; }
-    const [x, y] = spot(), flicker = 0.78 + 0.14 * Math.sin(s * 2.1) + 0.08 * Math.sin(s * 5.7 + 1);
+  // Бродит между деревьями и прячется за ближними.
+  function stray(now) {
+    const s = now / 1000, x = (0.5 + 0.4 * Math.sin(s / 17) + 0.07 * Math.sin(s / 5.3 + 1)) * W, y = H - 44 - Math.sin(s / 3.7) * 8 - Math.sin(s / 1.9 + 2) * 4;
     wisp.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) scale(.74)`;
-    wisp.style.opacity = (flicker * (lamp ? lamp.mix : 1)).toFixed(3);
-  }
-
-  function slip(x) {
-    const [wx, wy] = spot(), far = 96 + Math.random() * 40;
-    let side = wx >= x ? 1 : -1;
-    if (wx + side * far > W - 34 || wx + side * far < 34) side = -side;
-    dash = { t: 0, x0: at.mx, y0: at.my, x1: at.mx + side * far, y1: clamp(at.my - 10 - Math.random() * 18, -40, 10) };
-    sparks(wx, wy, 9, 60);
-    Sound.play('slip', { k: tries + 1, x, v: 1.5 });
-  }
-
-  function caught() {
-    const [x, y] = spot(), node = document.createElement('div');
-    node.className = 'lamp';
-    document.body.append(node);
-    lamp = { node, x, y, vx: 0, vy: -160, t: 0, home: 0, mix: 0, hx: x, hy: y, px: x, py: y };
-    dash = null; tries = 0;
-    document.body.classList.remove('near');
-    sparks(x, y, 22, 120);
-    Sound.play('loose', { c: 0, n: 4, x });
-    find('wisp', 'Огонёк пойман. Нажмите на лес, чтобы его отпустить');
-  }
-
-  // Домой он летит туда, куда нажали: подгоняем под это место его дорогу.
-  function release(x) {
-    const s = performance.now() / 1000, goal = clamp(x / W, 0.1, 0.9), a = Math.asin(clamp((goal - 0.5 - way(s)) / 0.4, -1, 1));
-    turn = (goal > 0.5 ? Math.PI - a : a) - s / 17;
-    at.mx = at.my = 0; dash = null; calm = true;
-    lamp.home = 0.001;
-    Sound.play('tap', { c: 0, x });
-  }
-
-  function lead(now, dt) {
-    const s = now / 1000, L = lamp;
-    L.t += dt;
-    let x = L.hx + 26 + Math.sin(s * 1.1) * 10, y = L.hy - 24 + Math.cos(s * 1.5) * 8;
-    if (L.home) {
-      L.home += dt;
-      [x, y] = spot();
-      if (!L.mix && L.home > 0.9 && (Math.hypot(x - L.x, y - L.y) < 46 || L.home > 4)) { at.mx = L.x - x; at.my = L.y - y; L.mix = 0.001; }
-      if (L.mix) { // уже среди деревьев: тот же огонёк, только теперь за ближними ёлками
-        if (L.mix >= 1) { L.node.remove(); lamp = null; return; }
-        [L.x, L.y] = spot();
-        L.mix = Math.min(1, L.mix + dt / 1.1);
-      }
-    }
-    if (!L.mix) {
-      x = clamp(x, 14, W - 14); y = clamp(y, 14, H - 14);
-      const pull = L.home ? 7 * Math.min(1, L.home / 0.5) : 30, drag = L.home ? 5.2 : 7.6, h = dt / 3;
-      for (let i = 0; i < 3; i++) { L.vx += ((x - L.x) * pull - L.vx * drag) * h; L.vy += ((y - L.y) * pull - L.vy * drag) * h; L.x += L.vx * h; L.y += L.vy * h; }
-    }
-    if (Math.hypot(L.x - L.px, L.y - L.py) > 7) { L.px = L.x; L.py = L.y; if (embers.length < 60) sparks(L.x, L.y, 1, 16); }
-    L.node.style.transform = `translate(${L.x.toFixed(1)}px,${L.y.toFixed(1)}px)`;
-    L.node.style.opacity = (Math.min(1, L.t * 4) * (1 - L.mix) * (0.88 + 0.08 * Math.sin(s * 2.1) + 0.04 * Math.sin(s * 5.7))).toFixed(3);
+    wisp.style.opacity = (0.78 + 0.14 * Math.sin(s * 2.1) + 0.08 * Math.sin(s * 5.7 + 1)).toFixed(3);
   }
 
   // ---------- мышь ----------
 
-  // Нажатия по кнопкам и карточкам остаются нажатиями, огонёк и звёзды ловятся на свободном месте.
-  const open = (e) => !e.target.closest('a, button, input, select, label, header, .card, .server, .offer, #sheet, #missing, #update');
+  let aim = 0, lean = 0;
+  addEventListener('pointermove', (e) => { aim = 1 - e.clientX / innerWidth * 2; }, { passive: true });
 
-  function find(id, words) {
-    const all = found.size === 2;
-    found.add(id);
-    say(words);
-    if (all || found.size < 2) return;
-    setTimeout(() => { // нашли обоих: звёздный ливень
-      if (!frame) return;
-      rush = 34; next = 0; rushIn = 40;
-      Sound.play('chime');
-      say('Вы нашли огонёк и звезду. Смотрите на небо');
-    }, 5200);
-  }
-
-  addEventListener('pointermove', (e) => {
-    if (!frame) return;
-    aim = -(e.clientX / W - 0.5) * 2;
-    if (lamp) { lamp.hx = e.clientX; lamp.hy = e.clientY; return; }
-    const [x, y] = spot(), dx = x - e.clientX, dy = y - e.clientY, far = Math.hypot(dx, dy);
-    document.body.classList.toggle('near', far < 46 && open(e));
-    if (calm && far > 130) calm = false; // только что отпустили: рядом с рукой не шарахается
-    if (far > 80 || far < 0.1 || dash || calm) return;
-    const shy = 1 - tries * 0.3;
-    at.mx = clamp(at.mx + dx / far * (80 - far) * 0.12 * shy, -90, 90); at.my = clamp(at.my + dy / far * (80 - far) * 0.06 * shy, -24, 14);
-  }, { passive: true });
-
+  // Звёзды ловятся на свободном месте, нажатия по кнопкам и карточкам остаются нажатиями.
   addEventListener('pointerdown', (e) => {
-    if (!frame || e.button || !open(e)) return;
+    if (!frame || e.button || e.target.closest('a, button, input, select, label, header, .card, .server, .offer, #sheet, #missing, #update')) return;
     let best = null, near = 40;
     for (const m of comets) {
       if (m.e < 0.12 || m.k < 0.3) continue;
@@ -283,23 +175,7 @@ const Night = (() => {
     for (let i = 0; i < 30; i++) speck(best.x, best.y, 0, 0, 120, 1);
     stars.push({ x: best.x, y: best.y, q: 1, r: 4, a: 1, p: 1.5, w: 1.2, k: 1 });
     Sound.play('loose', { c: 2, n: 4, x: best.x });
-    find('star', 'Звезда поймана и останется в небе. Загадайте желание');
   }, { passive: true });
-
-  addEventListener('click', (e) => {
-    if (!frame || !e.detail || !open(e)) return;
-    const [x, y] = spot();
-    if (lamp) {
-      if (lamp.home || lamp.t < 1.2 || e.clientY < H * 0.72) return;
-      release(e.clientX);
-    } else {
-      if (Math.hypot(x - e.clientX, y - e.clientY) > 50) return;
-      const now = performance.now();
-      if (now - tried > 8000) tries = 0;
-      tried = now;
-      if (++tries < 3) slip(e.clientX); else caught();
-    }
-  });
 
   // ---------- показ ----------
 
@@ -312,9 +188,8 @@ const Night = (() => {
     if (still) return;
     rain(dt);
     comets = comets.filter((m) => drawComet(m, dt));
-    drawBits(dt);
-    stray(now, dt);
-    if (lamp) lead(now, dt);
+    drawDust(dt);
+    stray(now);
     lean += (aim - lean) * Math.min(1, dt * 3.2);
     trees.forEach((canvas, i) => { canvas.style.transform = `translateX(${(lean * LAYERS[i].move).toFixed(2)}px)`; });
   }
@@ -323,10 +198,10 @@ const Night = (() => {
     if (now - last >= 14 || now < last) paint(now); // на экранах 144–300 Гц чаще 60 раз в секунду рисовать незачем
   }
 
-  function show(node, tell) {
+  function show(node) {
     if (frame) return;
     if (!host) {
-      host = node; say = tell;
+      host = node;
       host.innerHTML = '<canvas class="sky"></canvas><canvas class="trees"></canvas><canvas class="trees"></canvas><i class="wisp"></i><canvas class="trees"></canvas>';
       sky = host.querySelector('.sky'); wisp = host.querySelector('.wisp'); trees = [...host.querySelectorAll('.trees')];
       for (const canvas of trees) { canvas.style.left = -PAD + 'px'; canvas.style.width = `calc(100% + ${PAD * 2}px)`; }
@@ -337,14 +212,10 @@ const Night = (() => {
     last = performance.now();
     if (!still) { frame = requestAnimationFrame(loop); return; }
     looked = -1e9; // без анимации рисуем заново при каждой смене экрана
-    stray(23000, 1);
+    stray(23000);
     paint(last);
   }
-  function hide() {
-    cancelAnimationFrame(frame); frame = 0;
-    lamp?.node.remove(); lamp = null;
-    document.body.classList.remove('near');
-  }
+  function hide() { cancelAnimationFrame(frame); frame = 0; }
 
   return { show, hide };
 })();

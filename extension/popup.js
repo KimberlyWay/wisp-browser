@@ -64,12 +64,11 @@ function working(button, name, active) {
 const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
 
 function toast(text, good) {
-  const look = good === true ? 'good' : good || '';
-  if (!look) Sound.play('nope');
+  if (!good) Sound.play('nope');
   $('toast').textContent = text;
-  $('toast').className = 'show ' + look;
+  $('toast').className = good ? 'show good' : 'show';
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => { $('toast').className = look; }, look === 'good' ? 2500 : 5000);
+  toast.timer = setTimeout(() => { $('toast').className = good ? 'good' : ''; }, good ? 2500 : 5000);
 }
 
 async function ask(cmd, args = {}) {
@@ -887,7 +886,7 @@ function decor(on) {
     if (on && !$('garland').childNodes.length) { Scene.forest($('forest')); Scene.garland($('garland')); }
     Scene.snow($('snow'), on);
   }
-  if (!on) Night.show($('night'), (text) => toast(text, 'night'));
+  if (!on) Night.show($('night'));
 }
 
 (async () => {
