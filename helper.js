@@ -530,7 +530,7 @@ async function pick({ sub: id, group, name }) {
 async function pingMihomo({ sub: id, names, url, limit }) {
   const run = ++pingRun;
   const queue = [...names];
-  const work = (child) => Promise.all(Array.from({ length: PING_PARALLEL }, async () => {
+  const work = (child) => Promise.all(Array.from({ length: 20 }, async () => { // ядро одно на всех, можно шире
     while (queue.length && run === pingRun) {
       const name = queue.shift();
       const ms = await mihomo.delay(child, name, /^https?:\/\/\S+$/i.test(url || '') ? url : PING_URL, limit || PING_LIMIT);

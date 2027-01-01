@@ -35,7 +35,7 @@ const state = {
   loading: {},       // { подписка: true }
   settings: { ...DEFAULTS },
   missing: false,    // помощник не установлен
-  core: null,        // идёт загрузка ядра Mihomo: { percent }
+  core: null,        // меняется ядро: { to, step: load | config | connect, percent }
   update: null,      // { version, step: undefined | load | install | error, percent, error }
 };
 let chosen = {};     // что человек выбрал сам
@@ -336,8 +336,8 @@ const loadArgs = (sub) => ({
 async function learn(sub) {
   if (state.settings.core !== 'mihomo') return;
   try {
-    const { groups, main, direct } = await call('loadMihomo', loadArgs(sub));
-    sub.mihomo = { groups, main, direct };
+    const { groups, main, direct, types } = await call('loadMihomo', loadArgs(sub));
+    sub.mihomo = { groups, main, direct, types };
     const picks = {};
     for (const { name, all } of groups) if (all.includes(sub.picks?.[name])) picks[name] = sub.picks[name];
     sub.picks = picks;
@@ -346,26 +346,34 @@ async function learn(sub) {
   }
 }
 
-// Меняем ядро: качаем, если его ещё нет, берём конфиги и переподключаемся.
+// Меняем ядро. Каждый шаг виден в окошке. Известные группы показываем сразу, а свежий конфиг берём следом.
 async function changeCore(value) {
-  if (state.core) return;
-  if (value === 'mihomo') {
-    state.core = { percent: 0 };
+  if (state.core || value === state.settings.core) return;
+  const step = (name) => { state.core = { to: value, step: name }; tell(); };
+  const learning = new Map();
+  try {
+    step('load');
+    if (value === 'mihomo') await call('getCore');
+    for (const { id } of state.subs) pingStop(id);
+    chosen.core = value;
+    settle();
+    step('config');
+    if (value === 'mihomo') for (const sub of state.subs) learning.set(sub.id, learn(sub).then(tell));
+    const active = findSub(state.selected?.sub);
+    if (!active?.mihomo?.groups) await learning.get(active?.id); // остальные подписки не ждём
+    await save();
+    if (on && state.selected) {
+      step('connect');
+      await connect(state.selected);
+    }
+  } finally {
+    state.core = null;
+    await save();
     tell();
-    try { await call('getCore'); } finally { state.core = null; tell(); }
   }
-  chosen.core = value;
-  settle();
-  for (const { id } of state.subs) pingStop(id);
-  state.pings = {};
-  pinged = {};
+  await Promise.all(learning.values());
   await save();
-  tell();
-  if (value === 'mihomo') await Promise.all(state.subs.map(learn));
-  await save();
-  tell();
-  for (const { id } of state.subs) ping(id);
-  if (on && state.selected) await connect(state.selected);
+  for (const sub of state.subs) if (!viaMihomo(sub)) ping(sub.id);
   const refused = state.subs.find((sub) => value === 'mihomo' && !viaMihomo(sub));
   if (refused) throw new Error(`${refused.name}: ${refused.mihomo?.error || 'нет конфига'}. Эта подписка пойдёт через Xray.`);
 }
@@ -496,11 +504,11 @@ chrome.notifications.onClicked.addListener((id) => {
 let chain = Promise.resolve(); // подписки мерим по очереди, чтобы не мешали друг другу
 let running = null;
 
-function ping(id, name) {
+function ping(id, name, list) {
   const sub = findSub(id);
   if (!sub || state.pinging[id]) return;
   const other = viaMihomo(sub);
-  const names = name ? [name] : other ? [...new Set(sub.mihomo.groups.flatMap((g) => [g.name, ...g.all]))].filter((n) => !sub.mihomo.groups.some((g) => g.name === n && g.type === 'Selector')) : undefined;
+  const names = list || (name ? [name] : other ? [...new Set(sub.mihomo.groups.flatMap((g) => [g.name, ...g.all]))].filter((n) => !sub.mihomo.groups.some((g) => g.name === n && g.type === 'Selector')) : undefined);
   state.pinging[id] = name || true;
   state.pending[id] = names || [...sub.servers];
   tell();
@@ -647,6 +655,12 @@ const actions = {
     if (on || state.connecting) return connect(target);
     state.selected = target;
     await save();
+  },
+  // Пинг одной группы Mihomo: names — серверы, к которым ведут её варианты.
+  pingGroup({ sub: id, group, names }) {
+    const tag = 'group:' + group;
+    if (state.pinging[id] === tag) return pingStop(id);
+    if (!state.pinging[id] && viaMihomo(findSub(id))) ping(id, tag, [...new Set(names)]);
   },
   async pick({ sub: id, group, name }) {
     const sub = findSub(id);

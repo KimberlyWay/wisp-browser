@@ -19,7 +19,7 @@ const MODEL = { // по ней группы smart выбирают сервер
 // Чужой конфиг рассчитан на целую систему. Порты, TUN и доступ снаружи задаём только мы.
 const OURS = new RegExp('^(port|(socks|redir|tproxy|mixed)-port|allow-lan|bind-address|lan-.*|authentication|skip-auth-prefixes'
   + '|external-.*|secret|listeners|tunnels|tun|tuic-server|ss-config|vmess-config|iptables|ebpf|inbound-.*|interface-name|routing-mark'
-  + '|log-level|find-process-mode|enable-process|profile|ntp|lgbm-.*|mode)$');
+  + '|log-level|unified-delay|find-process-mode|enable-process|profile|ntp|lgbm-.*|mode)$');
 const RULES = /^(rules|rule-providers|sub-rules|dns|hosts|sniffer)$/;
 
 // Делит текст на куски по ключам верхнего уровня.
@@ -46,10 +46,12 @@ function build(text, { port, meter, secret, iface, bare }) {
   const own = {
     'mixed-port': port, 'allow-lan': false, 'bind-address': '127.0.0.1',
     'external-controller': '127.0.0.1:' + meter, secret,
-    mode: 'rule', 'log-level': 'warning', 'find-process-mode': 'off',
+    mode: 'rule', 'log-level': 'warning', 'unified-delay': true, 'find-process-mode': 'off',
     tun: { enable: false }, profile: { 'store-selected': false, 'store-fake-ip': false }, 'lgbm-auto-update': false,
     ...(iface && { 'interface-name': iface }),
     ...(bare && { rules: ['MATCH,DIRECT'] }),
+    // Включён другой VPN: системный DNS ведёт в него, а мы идём мимо.
+    ...(bare && iface && { dns: { enable: true, ipv6: false, nameserver: ['77.88.8.8', '8.8.8.8'] } }),
   };
   return [...kept.flatMap((b) => b.lines), ...Object.entries(own).map(([k, v]) => `${k}: ${JSON.stringify(v)}`), ''].join('\n');
 }
@@ -62,7 +64,8 @@ module.exports = (dir, data, { children, portOpen, sleep, fetchFile }) => {
     try { return fs.readFileSync(mark, 'utf8') === VERSION && fs.existsSync(exe) && fs.existsSync(model); } catch { return false; }
   };
   const textFile = (id) => path.join(data, id + '.yaml');
-  const home = (id) => path.join(data, id + '.mihomo'); // здесь ядро хранит списки правил и опыт smart
+  // Здесь ядро хранит списки правил и опыт smart. У временного ядра папка своя, чтобы не мешать работающему.
+  const home = (id, bare) => path.join(data, id + (bare ? '.peek' : '.mihomo'));
 
   async function install(port, progress) {
     if (has()) return;
@@ -96,7 +99,7 @@ module.exports = (dir, data, { children, portOpen, sleep, fetchFile }) => {
 
   async function start(id, text, options) {
     if (!has()) throw new Error('Ядро Mihomo ещё не скачано');
-    const place = home(id);
+    const place = home(id, options.bare);
     fs.mkdirSync(place, { recursive: true });
     if (!fs.existsSync(path.join(place, 'Model.bin'))) {
       try { fs.linkSync(model, path.join(place, 'Model.bin')); } catch { fs.copyFileSync(model, path.join(place, 'Model.bin')); }
@@ -144,7 +147,8 @@ module.exports = (dir, data, { children, portOpen, sleep, fetchFile }) => {
     return {
       main,
       direct: Object.keys(proxies).filter((n) => proxies[n].type === 'Direct'),
-      groups: list.map((name) => ({ name, type: proxies[name].type, all: proxies[name].all })),
+      groups: list.map((name) => ({ name, type: proxies[name].type, all: proxies[name].all, icon: proxies[name].icon || '' })),
+      types: Object.fromEntries(list.flatMap((name) => proxies[name].all).map((n) => [n, proxies[n]?.type || ''])),
     };
   }
 
@@ -162,13 +166,14 @@ module.exports = (dir, data, { children, portOpen, sleep, fetchFile }) => {
   }
 
   async function delay(core, name, url, limit) {
-    const query = `/delay?timeout=${limit}&url=${encodeURIComponent(url)}`;
-    const ask = () => api(core, point(name) + query, { wait: limit + 1000 }).then((r) => r.delay || null, () => null);
-    const first = await ask();
-    if (first !== null) return first;
-    // Группа могла держаться за неживой сервер: проверяем всех, кто в ней, и спрашиваем ещё раз.
-    const ok = await api(core, `/group/${encodeURIComponent(name)}${query}`, { wait: limit + 1000 }).then(() => true, () => false);
-    return ok ? ask() : null;
+    const query = (wait) => `/delay?timeout=${wait}&url=${encodeURIComponent(url)}`;
+    const ask = () => api(core, point(name) + query(limit), { wait: limit + 1000 }).then((r) => r.delay || null, () => null);
+    const first = ask();
+    const quick = await Promise.race([first, sleep(1200)]);
+    if (quick) return quick;
+    // Группа, похоже, держится за неживой сервер. Не ждём его: проверяем всех, кто в ней, и спрашиваем ещё раз.
+    const second = api(core, `/group/${encodeURIComponent(name)}${query(2500)}`, { wait: 4000 }).then(ask, () => null);
+    return Promise.any([first, second].map((p) => p.then((ms) => ms ?? Promise.reject()))).catch(() => null);
   }
 
   async function traffic(core) {
@@ -178,7 +183,7 @@ module.exports = (dir, data, { children, portOpen, sleep, fetchFile }) => {
 
   const read = (id) => { try { return fs.readFileSync(textFile(id), 'utf8'); } catch { return ''; } };
   const write = (id, text) => fs.writeFileSync(textFile(id), text);
-  const forget = (id) => { for (const f of [textFile(id), home(id)]) fs.rmSync(f, { recursive: true, force: true }); };
+  const forget = (id) => { for (const f of [textFile(id), home(id), home(id, true)]) fs.rmSync(f, { recursive: true, force: true }); };
   const version = () => (has() ? 'Mihomo ' + VERSION : 'Mihomo не скачан');
 
   return { has, install, start, groups, pick, cut, delay, traffic, read, write, forget, isConfig, version };

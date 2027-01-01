@@ -177,8 +177,13 @@ function leadsTo(sub, name) {
 }
 
 function paintPing(ms, value, waits) {
+  const mark = `${value} ${waits} ${state.settings.pingView}`;
+  if (ms.mark === mark) return;
+  ms.mark = mark;
   ms.classList.remove('good', 'mid', 'bad');
-  if (value === undefined) return ms.replaceChildren(waits ? '•••' : '');
+  ms.classList.toggle('wait', waits);
+  if (waits) return ms.replaceChildren('•••');
+  if (value === undefined) return ms.replaceChildren();
   ms.classList.add(value === null || value >= 500 ? 'bad' : value < 200 ? 'good' : 'mid');
   ms.replaceChildren(state.settings.pingView === 'icon' ? bars(value) : value === null ? 'нет ответа' : `${value} мс`);
 }
@@ -186,45 +191,80 @@ function paintPing(ms, value, waits) {
 function makePick(id, name) {
   const title = el('span', { className: 'title', textContent: name, title: name });
   const caption = el('small');
-  const ms = el('span', { className: 'ms' });
-  const node = el('div', { className: 'server', tabIndex: 0 }, el('div', { className: 'name' }, title, caption), ms);
+  const picture = el('img', { alt: '', hidden: true });
+  picture.onload = () => { picture.hidden = false; };
+  picture.onerror = () => { picture.hidden = true; };
+  const arrow = svg('fold');
+  arrow.setAttribute('class', 'go');
+  const node = el('div', { className: 'server pick', tabIndex: 0 }, picture, el('div', { className: 'name' }, title, caption), arrow);
   node.onclick = () => openPick(id, name);
   node.onkeydown = (e) => { if (e.key === 'Enter') node.click(); };
   return {
     node,
     update(sub) {
       const group = sub.mihomo.groups.find((g) => g.name === name);
-      const end = leadsTo(sub, name);
       setText(caption, canPick(group) ? chosenIn(sub, group) : 'Выбирает сервер сама');
-      const direct = sub.mihomo.direct.includes(end) || end === 'DIRECT';
-      paintPing(ms, direct ? undefined : state.pings[id]?.[end], !direct && !!state.pending[id]?.includes(end));
+      const icon = /^https:\/\//.test(group.icon || '') ? group.icon : '';
+      if (icon && picture.src !== icon) picture.src = icon;
     },
   };
 }
 
-// Варианты группы, выезжают снизу.
+// Что за вариант: словами, а не типом из конфига.
+const KINDS = {
+  Direct: 'Напрямую', Smart: 'Учится и выбирает лучший', LoadBalance: 'Распределяет сайты по серверам',
+  Fallback: 'С запасными путями', URLTest: 'Самый быстрый', Reject: 'Не открывать', RejectDrop: 'Не открывать',
+};
+
+// Варианты группы, выезжают снизу. Пинг в открытой шторке обновляется на ходу.
+let sheetSync = null;
 function openPick(id, name) {
-  const sub = state.subs.find((s) => s.id === id);
-  const group = sub?.mihomo?.groups.find((g) => g.name === name);
+  const find = () => {
+    const sub = state.subs.find((s) => s.id === id);
+    return { sub, group: sub?.mihomo?.groups.find((g) => g.name === name) };
+  };
+  const { sub, group } = find();
   if (!group) return;
   const now = canPick(group) ? chosenIn(sub, group) : '';
-  const options = group.all.map((option) => {
+  const ends = group.all.map((option) => leadsTo(sub, option));
+  const options = group.all.map((option, i) => {
     const ms = el('span', { className: 'ms' });
-    const end = leadsTo(sub, option);
-    if (!sub.mihomo.direct.includes(end)) paintPing(ms, state.pings[id]?.[end], false);
-    const b = el('button', { type: 'button', className: option === now ? 'sel' : '' }, el('span', { textContent: option }), ms);
+    const type = sub.mihomo.types?.[option] || '';
+    const text = el('span', { className: 'name' }, el('span', { textContent: option }),
+      el('small', { textContent: KINDS[type] ?? (type === 'Selector' ? ends[i] : type) }));
+    const b = el('button', { type: 'button', className: option === now ? 'sel' : '' }, text, ms);
     b.setAttribute('role', 'menuitem');
     if (canPick(group)) b.onclick = () => { closeMenu(); ask('pick', { sub: id, group: name, name: option }); };
     else b.disabled = true;
-    return b;
+    return { b, ms, end: ends[i] };
   });
+  const list = el('div', { className: 'options' }, ...options.map((o) => o.b));
+  const measureAll = () => ask('pingGroup', { sub: id, group: name, names: ends });
+  const sort = iconButton(svg('sort'), 'Сначала быстрые', () => ask('set', { key: 'sort', value: state.settings.sort === 'ping' ? 'without' : 'ping' }));
+  const ping = iconButton(gauge(), 'Измерить пинг', measureAll);
   const panel = $('sheet').querySelector('.panel');
-  const head = [el('i', { className: 'grip' }), el('b', { textContent: name })];
+  const head = [el('i', { className: 'grip' }), el('div', { className: 'head' }, sort, el('b', { textContent: name, title: name }), ping)];
   if (!canPick(group)) head.push(el('small', { textContent: 'Ядро само выбирает сервер из этого списка' }));
-  panel.replaceChildren(...head, el('div', { className: 'options' }, ...options));
+  panel.replaceChildren(...head, list);
+
+  let order = group.all.join();
+  sheetSync = () => {
+    if (!list.isConnected || $('sheet').hidden) { sheetSync = null; return; }
+    const value = (o) => state.pings[id]?.[o.end];
+    for (const o of options) paintPing(o.ms, value(o), !!state.pending[id]?.includes(o.end));
+    working(ping, 'beat', options.some((o) => state.pending[id]?.includes(o.end)));
+    const fast = state.settings.sort === 'ping';
+    sort.classList.toggle('active', fast);
+    if (state.pinging[id]) return; // строки не прыгают, пока идёт пинг
+    const next = fast ? [...options].sort((a, b) => (value(a) ?? 1e9) - (value(b) ?? 1e9) || 0) : options;
+    const mark = next.map((o) => o.b.firstChild.firstChild.textContent).join();
+    if (mark !== order) { order = mark; list.replaceChildren(...next.map((o) => o.b)); }
+  };
   $('sheet').className = '';
   $('sheet').hidden = false;
-  const current = panel.querySelector('.sel') || options[0];
+  sheetSync();
+  if (!state.pinging[id] && ends.some((end) => state.pings[id]?.[end] === undefined)) measureAll();
+  const current = list.querySelector('.sel') || options[0].b;
   current?.scrollIntoView({ block: 'center' });
   current?.focus({ focusVisible: false, preventScroll: true });
 }
@@ -353,6 +393,7 @@ function makeGroup(id) {
       // Порядок меняем, только когда пинг закончился: строки не прыгают под рукой.
       const { sort } = state.settings;
       const other = viaMihomo(sub);
+      servers.classList.toggle('changing', !!state.core && state.core.step !== 'load' && !other && state.core.to === 'mihomo');
       if (other !== kind) {
         kind = other;
         order = [];
@@ -515,7 +556,7 @@ function renderHome() {
   const end = viaMihomo(sub) ? leadsTo(sub, sub.mihomo.main || sub.mihomo.groups[0].name) : '';
   const past = !!end && (end === 'DIRECT' || sub.mihomo.direct.includes(end)); // провайдер по умолчанию пускает сайты напрямую
   setHeading(current ? end || current.name : 'Выберите сервер');
-  setText($('hint'), connected && past ? `Сайты без своей группы идут мимо VPN. Сервер выбирается в «${sub.mihomo.main}»` : lost ? 'Интернет в браузере закрыт, пробую снова' : ip?.lost ? 'Сервер не отвечает, выберите другой' : (connecting ? 'Ещё пара секунд…' : connected ? 'Теперь вы под защитой WISP' : 'Нажмите на снимок, чтобы включить VPN') + owner);
+  setText($('hint'), state.core ? coreStep() : connected && past ? `Сайты без своей группы идут мимо VPN. Сервер выбирается в «${sub.mihomo.main}»` : lost ? 'Интернет в браузере закрыт, пробую снова' : ip?.lost ? 'Сервер не отвечает, выберите другой' : (connecting ? 'Ещё пара секунд…' : connected ? 'Теперь вы под защитой WISP' : 'Нажмите на снимок, чтобы включить VPN') + owner);
   $('live').hidden = !connected;
 
   const subs = [...state.subs].sort((a, b) => isPinned(b) - isPinned(a));
@@ -591,14 +632,21 @@ function soundRows() {
   return [row('Звуки', 'Как на сайте mywisp.uk', box), volume];
 }
 
+const CORES = { xray: 'Xray', mihomo: 'Mihomo Smart' };
+function coreStep() {
+  const { to, step, percent } = state.core;
+  if (step === 'load') return percent === undefined ? `Включаю ${CORES[to]}…` : `Скачиваю ${CORES[to]}: ${percent}%`;
+  return step === 'config' ? 'Беру группы из конфига провайдера…' : `Переподключаюсь через ${CORES[to]}…`;
+}
+
 function coreRow() {
   const box = el('select', {}, el('option', { value: 'xray', textContent: 'Xray' }), el('option', { value: 'mihomo', textContent: 'Mihomo Smart' }));
   const line = row('Ядро', '', box);
   box.onchange = () => { Sound.play('tab', { k: box.selectedIndex }); ask('set', { key: 'core', value: box.value }); };
   controls.push(() => {
     box.disabled = !!state.core;
-    if (!state.core) box.value = state.settings.core;
-    setText(line.caption, state.core ? `Скачиваю Mihomo: ${state.core.percent}%`
+    box.value = state.core?.to || state.settings.core;
+    setText(line.caption, state.core ? coreStep()
       : state.settings.core === 'mihomo' ? 'Группы и правила из конфига провайдера. Экспериментальное'
         : 'Mihomo умеет группы и умный выбор, докачает 33 МБ');
   });
@@ -759,6 +807,7 @@ function render() {
   document.body.classList.toggle('plain', !state.settings.decor);
   renderUpdate();
   if (view === 'home') renderHome();
+  sheetSync?.();
   if (view === 'settings') {
     if (!controls.length) buildSettings();
     for (const sync of controls) sync();
