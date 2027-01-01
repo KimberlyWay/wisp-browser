@@ -50,8 +50,8 @@ function build(text, { port, meter, secret, iface, bare }) {
     tun: { enable: false }, profile: { 'store-selected': false, 'store-fake-ip': false }, 'lgbm-auto-update': false,
     ...(iface && { 'interface-name': iface }),
     ...(bare && { rules: ['MATCH,DIRECT'] }),
-    // Включён другой VPN: системный DNS ведёт в него, а мы идём мимо.
-    ...(bare && iface && { dns: { enable: true, ipv6: false, nameserver: ['77.88.8.8', '8.8.8.8'] } }),
+    // Включён другой VPN: системный DNS и порт 53 он забирает себе, а мы идём мимо.
+    ...(bare && iface && { dns: { enable: true, ipv6: false, nameserver: ['https://77.88.8.8/dns-query', 'https://8.8.8.8/dns-query'] } }),
   };
   return [...kept.flatMap((b) => b.lines), ...Object.entries(own).map(([k, v]) => `${k}: ${JSON.stringify(v)}`), ''].join('\n');
 }
