@@ -6,9 +6,9 @@
 
 Расширение для Chrome и Edge на Windows. Вставляете ссылку подписки, выбираете сервер, и через VPN идёт только браузер. Игры, Telegram и остальные программы работают как обычно.
 
-Сделано для [WISP](https://mywisp.uk), но понимает и другие подписки: в формате Xray JSON или списком ссылок `vless`, `trojan`, `ss` и `vmess`.
+Сделано для [WISP](https://mywisp.uk), но понимает и другие подписки: в формате Xray JSON, списком ссылок `vless`, `trojan`, `ss` и `vmess` или с конфигом Mihomo.
 
-<p align="center"><img src="docs/window.webp" width="860" alt="Окошко расширения: подключение и серверы, меню подписки, настройки"></p>
+<p align="center"><img src="docs/window.webp" width="860" alt="Окошко расширения: серверы с ядром Xray, группы с ядром Mihomo, выбор сервера для YouTube"></p>
 
 > [!NOTE]
 > Браузер сам не умеет VLESS. Поэтому вместе с расширением ставится помощник: программа без окна, которая запускает [Xray](https://github.com/XTLS/Xray-core) или [Mihomo](https://github.com/MetaCubeX/mihomo). В магазине Chrome расширения нет, его добавляют вручную.
@@ -118,7 +118,7 @@ node pack/build.js               # собрать WISP-VPN.exe, Inno Setup ск�
 ## Чего нет
 
 - Linux и macOS.
-- Hysteria 2: такие ссылки пропускаются.
+- Hysteria 2 с ядром Xray: такие ссылки пропускаются.
 
 ## Лицензия
 
