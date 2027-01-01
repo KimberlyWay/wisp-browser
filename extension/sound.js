@@ -1,6 +1,6 @@
 // Звуки те же, что на mywisp.uk: собираются на ходу, аудиофайлов нет.
 const Sound = (() => {
-  const TABS = [79, 84, 86, 88, 91, 93], BULBS = [2350, 2790, 3130, 3520];
+  const STEPS = [76, 79, 84, 88, 91], TABS = [79, 84, 86, 88, 91, 93], BULBS = [2350, 2790, 3130, 3520];
   const CHORDS = [[84, 88, 91, 96], [81, 84, 88, 93], [79, 86, 91, 95], [79, 84, 88, 91]];
   const hz = (note) => 440 * 2 ** ((note - 69) / 12);
 
@@ -28,6 +28,7 @@ const Sound = (() => {
       const f = BULBS[p.k % 4];
       k.tone(out, f, t, 0.26, 0.32); k.tone(out, 2.76 * f, t, 0.06, 0.12, 0.002); k.hiss(out, 'highpass', 5000, t, 0.06, 0.03);
     } },
+    slip: { gain: 0.357, room: 0.08, group: 'slip', gap: 80, make(k, out, t, p) { k.ice(out, STEPS[p.k % 5], t, 0.2, 0.4); } },
     tap: { gain: 0.634, room: 0.08, group: 'photo', gap: 0, make(k, out, t, p) { k.ice(out, CHORDS[p.c % 4][1], t, 0.2, 0.4); } },
     tug: { gain: 0.767, room: 0.08, group: 'photo', gap: 0, make(k, out, t, p) { k.ice(out, CHORDS[p.c % 4][p.k % 4], t, 0.2, 0.38); } },
     loose: { gain: 0.728, room: 0.12, group: 'photo', gap: 0, make(k, out, t, p) {

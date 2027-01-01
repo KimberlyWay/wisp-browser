@@ -64,11 +64,12 @@ function working(button, name, active) {
 const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
 
 function toast(text, good) {
-  if (!good) Sound.play('nope');
+  const look = good === true ? 'good' : good || '';
+  if (!look) Sound.play('nope');
   $('toast').textContent = text;
-  $('toast').className = good ? 'show good' : 'show';
+  $('toast').className = 'show ' + look;
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => { $('toast').className = good ? 'good' : ''; }, good ? 2500 : 5000);
+  toast.timer = setTimeout(() => { $('toast').className = look; }, look === 'good' ? 2500 : 5000);
 }
 
 async function ask(cmd, args = {}) {
@@ -770,7 +771,7 @@ function buildSettings() {
     el('h2', { textContent: 'Общие' }),
     el('div', { className: 'card rows' },
       toggleRow('autoStart', 'Включать вместе с браузером', 'Если VPN был включён перед закрытием'),
-      toggleRow('decor', 'Новогоднее оформление', 'Снег и гирлянда'),
+      toggleRow('decor', 'Новогоднее оформление', 'Снег и гирлянда. Без них — ночной лес и звёзды'),
       ...soundRows(),
       toggleRow('selfUpdate', 'Обновлять WISP VPN само', 'Новые версии ставятся, пока VPN выключен'),
       hotkey, report, version),
@@ -875,13 +876,18 @@ document.addEventListener('click', (e) => {
 }, true);
 // ---------- украшения ----------
 
+// Новогоднее оформление или ночной лес со звёздами.
 let decorated = null;
 function decor(on) {
-  if (decorated === on) return;
-  if (decorated === null) Scene.forest($('forest'));
-  decorated = on;
-  if (on && !$('garland').childNodes.length) Scene.garland($('garland'));
-  Scene.snow($('snow'), on);
+  if (decorated !== on) {
+    decorated = on;
+    for (const id of ['forest', 'snow', 'garland']) $(id).toggleAttribute('hidden', !on);
+    $('night').hidden = on;
+    if (on) Night.hide();
+    if (on && !$('garland').childNodes.length) { Scene.forest($('forest')); Scene.garland($('garland')); }
+    Scene.snow($('snow'), on);
+  }
+  if (!on) Night.show($('night'), (text) => toast(text, 'night'));
 }
 
 (async () => {

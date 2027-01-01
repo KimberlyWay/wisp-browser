@@ -1,4 +1,4 @@
-// Зимние украшения с mywisp.uk: ёлки, сугробы, снежные шапки, гирлянда и снег.
+// Украшения с mywisp.uk: ёлки, сугробы, снежные шапки, гирлянда и снег. Ночной лес со звёздами — в night.js.
 // Всё считается от зерна, поэтому при каждом открытии выглядит одинаково.
 const Scene = (() => {
   const NS = 'http://www.w3.org/2000/svg';
@@ -21,7 +21,7 @@ const Scene = (() => {
 
   // ---------- лес ----------
 
-  // Ярусы снизу вверх: юбка с хвойным краем, тень под верхним ярусом, снег на плечах.
+  // Ярусы снизу вверх: юбка с хвойным краем, тень под верхним ярусом, на плечах снег или свет звёзд.
   function fir(c, x, base, h, r, o) {
     const n = clamp(Math.round(3.6 + h / 26), 5, 10), w = h * (0.215 + r() * 0.05), top = base - h, trunk = h * 0.016;
     c.fillStyle = o.dark; c.fillRect(x - trunk, base - h * 0.14, trunk * 2, h * 0.16);
@@ -41,9 +41,9 @@ const Scene = (() => {
       c.bezierCurveTo(x + s * 0.5, yh - H * 0.2, x + s * 0.13, yt + H * 0.5, x, yt - tip); c.closePath();
       const g = c.createLinearGradient(0, yt + H * 0.25, 0, yh + H * 0.2);
       g.addColorStop(0, o.shade); g.addColorStop(1, o.dark); c.fillStyle = g; c.fill();
-      // снег: слева, куда падает свет, гуще; справа узкой полосой в тени
+      // слева, куда падает свет, гуще; справа узкой полосой в тени
       for (const [P, a, light, thick] of [[L, -1, 1, 1], [R, 1, 0.5, 0.62]]) {
-        const th = H * 0.3 * thick * (0.8 + r() * 0.4);
+        const th = H * o.thick * thick * (0.8 + r() * 0.4);
         const pt = (t) => {
           const u = 1 - t, X1 = x + a * s * 0.13, Y1 = yt + H * 0.5, X2 = x + a * s * 0.5, Y2 = yh - H * 0.2;
           return [u * u * u * x + 3 * u * u * t * X1 + 3 * u * t * t * X2 + t * t * t * P[0], u * u * u * yt + 3 * u * u * t * Y1 + 3 * u * t * t * Y2 + t * t * t * P[1]];
@@ -56,7 +56,7 @@ const Scene = (() => {
           const dp = th * Math.sin(Math.PI * clamp((j - 0.3) / (N + 0.2), 0.05, 0.95)) * (0.7 + r() * 0.6);
           c.quadraticCurveTo(v[0] - a * dp * 0.35, v[1] + dp * 1.5, z[0], z[1] + (j > 1 ? dp * 0.35 : 0));
         }
-        c.closePath(); c.fillStyle = `rgba(${o.snow},${(o.sa * light * (0.82 + r() * 0.18)).toFixed(3)})`; c.fill();
+        c.closePath(); c.fillStyle = `rgba(${o.light},${(o.la * light * (0.82 + r() * 0.18)).toFixed(3)})`; c.fill();
       }
     }
   }
@@ -66,29 +66,33 @@ const Scene = (() => {
     return (x) => { const t = x / 700; return (Math.sin(t * 5.1 + p[0]) * 0.55 + Math.sin(t * 11.3 + p[1]) * 0.3 + Math.sin(t * 23 + p[2]) * 0.15) * amp; };
   }
 
-  // Три ряда: дальний, средний и ближний в снегу. По краям ёлки выше, в середине ниже.
+  // Ряд ёлок на холме. По краям они выше, в середине ниже.
+  function row(c, W, H, o) {
+    const r = rng(o.seed), f = drift(o.seed + 5, o.amp), base = H - o.y, list = [];
+    for (let x = -14; x < W + 20;) {
+      const e = Math.pow(Math.abs(x / W - 0.5) * 2, 2.1);
+      const h = o.lo * (0.66 + r() * 0.34) + (o.hi - o.lo) * e * (0.7 + r() * 0.3);
+      if (r() > o.gap * (1.25 - e)) list.push([x, h]);
+      x += h * o.step * (0.62 + r() * 0.76) + 5;
+    }
+    list.sort((a, b) => b[1] - a[1]).forEach(([x, h]) => fir(c, x, base + f(x) + 5, h, r, o));
+    const g = c.createLinearGradient(0, base - 14, 0, H);
+    g.addColorStop(0, o.land); g.addColorStop(1, o.deep);
+    const edge = (d) => { for (let x = 0; x <= W + 12; x += 12) c.lineTo(x, base + f(x) + d); };
+    c.beginPath(); c.moveTo(0, H); edge(0); c.lineTo(W, H); c.closePath(); c.fillStyle = g; c.fill();
+    if (o.rim) { c.beginPath(); edge(0.5); c.strokeStyle = o.rim; c.lineWidth = 1.2; c.stroke(); }
+    return { base, f };
+  }
+
+  // Зимний лес в три ряда: дальний, средний и ближний в снегу.
   function forest(canvas) {
     const W = canvas.clientWidth, H = canvas.clientHeight, c = sized(canvas, W, H);
     const rows = [
-      { seed: 11, y: 46, amp: 6, lo: 34, hi: 82, step: 0.27, gap: 0, dark: '#251a40', shade: '#1f1637', snow: '140,120,190', sa: 0.16, land: '#251a40', deep: '#1a1230' },
-      { seed: 29, y: 30, amp: 6, lo: 30, hi: 96, step: 0.42, gap: 0.14, dark: '#1f1537', shade: '#170f2a', snow: '178,160,224', sa: 0.4, land: '#33274f', deep: '#171029' },
-      { seed: 53, y: 12, amp: 5, lo: 26, hi: 104, step: 0.66, gap: 0.34, dark: '#1a122d', shade: '#110a1e', snow: '214,202,246', sa: 0.66, land: '#4a3a72', deep: '#1a1230', rim: 'rgba(214,200,248,.3)' },
+      { seed: 11, y: 46, amp: 6, lo: 34, hi: 82, step: 0.27, gap: 0, thick: 0.3, dark: '#251a40', shade: '#1f1637', light: '140,120,190', la: 0.16, land: '#251a40', deep: '#1a1230' },
+      { seed: 29, y: 30, amp: 6, lo: 30, hi: 96, step: 0.42, gap: 0.14, thick: 0.3, dark: '#1f1537', shade: '#170f2a', light: '178,160,224', la: 0.4, land: '#33274f', deep: '#171029' },
+      { seed: 53, y: 12, amp: 5, lo: 26, hi: 104, step: 0.66, gap: 0.34, thick: 0.3, dark: '#1a122d', shade: '#110a1e', light: '214,202,246', la: 0.66, land: '#4a3a72', deep: '#1a1230', rim: 'rgba(214,200,248,.3)' },
     ];
-    for (const o of rows) {
-      const r = rng(o.seed), f = drift(o.seed + 5, o.amp), base = H - o.y, list = [];
-      for (let x = -14; x < W + 20;) {
-        const e = Math.pow(Math.abs(x / W - 0.5) * 2, 2.1);
-        const h = o.lo * (0.66 + r() * 0.34) + (o.hi - o.lo) * e * (0.7 + r() * 0.3);
-        if (r() > o.gap * (1.25 - e)) list.push([x, h]);
-        x += h * o.step * (0.62 + r() * 0.76) + 5;
-      }
-      list.sort((a, b) => b[1] - a[1]).forEach(([x, h]) => fir(c, x, base + f(x) + 5, h, r, o));
-      const g = c.createLinearGradient(0, base - 14, 0, H);
-      g.addColorStop(0, o.land); g.addColorStop(1, o.deep);
-      const edge = (d) => { for (let x = 0; x <= W + 12; x += 12) c.lineTo(x, base + f(x) + d); };
-      c.beginPath(); c.moveTo(0, H); edge(0); c.lineTo(W, H); c.closePath(); c.fillStyle = g; c.fill();
-      if (o.rim) { c.beginPath(); edge(0.5); c.strokeStyle = o.rim; c.lineWidth = 1.2; c.stroke(); }
-    }
+    for (const o of rows) row(c, W, H, o);
   }
 
   // ---------- снежная шапка ----------
@@ -332,5 +336,5 @@ const Scene = (() => {
     step(last);
   }
 
-  return { forest, cap, garland, photo, burst, snow, PHOTO };
+  return { forest, cap, garland, photo, burst, snow, PHOTO, rng, noise, sized, clamp, row, still };
 })();
